@@ -1133,6 +1133,73 @@ theorem state_invariant_of {Pr : Framework.RealStsMulticastMultisetLog.Protocol 
     cases this
   | i + 1 => step_keeps_of init step restart (x.step i) (state_invariant_of init step restart x i)
 
+/-- A validator whose local state is known still has one after a step, or is corrupted then. -/
+theorem step_nodes_ne_none {Pr : Framework.RealStsMulticastMultisetLog.Protocol ν μ τ Ev}
+    {a : Framework.RealStsMulticastMultisetLog.Action ν μ Ev}
+    {c c' : Framework.RealStsMulticastMultisetLog.Config ν μ τ}
+    (hstep : Framework.RealStsMulticastMultisetLog.Step Pr a c c') {q : ν}
+    (hq : c.nodes q ≠ none) : c'.nodes q ≠ none ∨ q ∈ c'.adv := by
+  refine hstep.elim (motive := fun _ d d' => d.nodes q ≠ none → d'.nodes q ≠ none ∨ q ∈ d'.adv)
+    ?setClock ?tick ?deliver ?deliverAdv ?corrupt ?crash ?crashDuring ?restart ?custom
+    ?adversarial hq
+  case tick =>
+    intro d w _ _ res _ _ _ _ _ hq
+    exact .inl fun hn => hq
+      ((Framework.RealStsMulticastMultisetLog.applyNodeStepResult_getElem_eq_none_iff
+        Pr w q res d).1 hn)
+  case deliver =>
+    intro d w e _ _ res _ _ _ _ _ _ _ hq
+    exact .inl fun hn => hq
+      ((Framework.RealStsMulticastMultisetLog.applyNodeStepResult_getElem_eq_none_iff
+        Pr w q res (Framework.RealStsMulticastMultisetLog.receive w e.toSignedMsg d)).1 hn)
+  case corrupt =>
+    intro d w _ hq
+    by_cases h : q = w
+    · subst h
+      exact .inr (Finset.mem_insert_self _ _)
+    · refine .inl fun hn => hq ?_
+      exact (Framework.RealStsMulticastMultisetLog.Config.setNode_other w q none d h).symm.trans hn
+  case crashDuring =>
+    intro d w na k _ _ res _ _ _ _ hq
+    refine .inl fun hn => hq ?_
+    have := (Framework.RealStsMulticastMultisetLog.applyCrashDuring_getElem_eq_none_iff
+      w q res k _).1 hn
+    rwa [Framework.RealStsMulticastMultisetLog.NodeAction.prepare_getElem] at this
+  case restart =>
+    intro d w keep t _ _ _ hq
+    by_cases h : q = w
+    · subst h
+      exact .inl (by simp [Framework.RealStsMulticastMultisetLog.Config.setNode])
+    · refine .inl fun hn => hq ?_
+      exact (Framework.RealStsMulticastMultisetLog.Config.setNode_other w q _ d h).symm.trans hn
+  case custom =>
+    intro d w ev _ _ res _ _ _ _ _ _ hq
+    exact .inl fun hn => hq
+      ((Framework.RealStsMulticastMultisetLog.applyNodeStepResult_getElem_eq_none_iff
+        Pr w q res d).1 hn)
+  all_goals (intros; rename_i hq; exact .inl hq)
+
+/-- A validator whose local state is known at two steps of a run is known at every step between.
+
+It is never corrupted in between, since a corrupted validator is never brought online again. -/
+theorem nodes_ne_none_between {Pr : Framework.RealStsMulticastMultisetLog.Protocol ν μ τ Ev}
+    (x : Framework.RealStsMulticastMultisetLog.Exec Pr) {q : ν} {m j n : ℕ} (hmj : m ≤ j)
+    (hjn : j ≤ n) (hm : (x.cfg m).nodes q ≠ none) (hn : (x.cfg n).nodes q ≠ none) :
+    (x.cfg j).nodes q ≠ none := by
+  -- From `m` on, the validator is known or corrupted.
+  have known : ∀ i, m ≤ i → (x.cfg i).nodes q ≠ none ∨ q ∈ (x.cfg i).adv := by
+    intro i hi
+    induction i, hi using Nat.le_induction with
+    | base => exact .inl hm
+    | succ i _ ih =>
+      rcases ih with h | h
+      · exact step_nodes_ne_none (x.step i) h
+      · exact .inr ((x.step_at i).adv_subset h)
+  rcases known j hmj with h | h
+  · exact h
+  · -- A corrupted validator stays corrupted, and its local state stays unknown.
+    exact absurd (x.getElem_eq_none_of_mem_adv n q (x.adv_mono hjn h)) hn
+
 end AnyProtocol
 
 /-- One step of any kind keeps a property of states that the start has and every move keeps.
@@ -1174,6 +1241,151 @@ theorem state_invariant {I : ν → σ → Prop} (hstart : ∀ v, I v (start v))
     rw [getElem_config_eq_nodes, hq] at this
     cases this
   | i + 1 => step_keeps hstart moves (x.step i) (state_invariant hstart moves x i)
+
+/-! ### Two steps of one validator, directly on the framework's runs -/
+
+omit [DecidableEq ν] [DecidableEq μ] in
+/-- A reaction of the protocol writes nothing to the disk. -/
+theorem toRsts_write_not_mem {p : ν} {t : ℕ} {s : RstsState σ μ}
+    {e : Framework.RealStsMulticastMultisetLog.Event ν μ Empty}
+    {res : Framework.RealStsMulticastMultisetLog.NodeStepResult ν (RstsState σ μ) μ}
+    (hres : (P.toRsts start).step p t s e res) (d : RstsState σ μ) :
+    .write d ∉ res.effects := by
+  cases e with
+  | tick => rcases hres with rfl | ⟨s', -, rfl⟩ | ⟨m, -, rfl⟩ <;> simp
+  | recv m =>
+    subst hres
+    simp
+  | custom ev => exact ev.elim
+
+/-- On every run, each known validator's disk holds its memory. -/
+theorem disk_eq_st_of_nodes (x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start)) :
+    ∀ i q l, (x.cfg i).nodes q = some l → l.disk = l.st
+  | 0 => by
+    intro q l hq
+    have := x.init.1 q
+    rw [getElem_config_eq_nodes, hq] at this
+    cases this
+  | i + 1 => by
+    intro q l' hq
+    have ih := disk_eq_st_of_nodes x i
+    rcases step_local (x.step i) hq with h | ⟨na, l, t, res, -, hl, -, hres, hst, hdisk⟩ |
+        ⟨na, k, l, t, res, -, hl, -, hres, hst, hdisk⟩ | ⟨keep, t, -, -, -, rfl⟩ |
+        ⟨keep, l, t, -, -, hl, hst, hdisk⟩
+    · exact ih q l' h
+    · rw [hst, hdisk]
+      rfl
+    · -- A reaction of the protocol writes nothing to the disk.
+      rw [hst]
+      rcases hdisk with e | ⟨d, hd, -⟩
+      · rw [e]
+        exact ih q l hl
+      · exact absurd hd (toRsts_write_not_mem hres d)
+    · rfl
+    · rw [hst, hdisk]
+      cases keep
+      · rfl
+      · exact ih q l hl
+
+/-- Between two consecutive steps at which a validator's state is known, it is kept or moved.
+
+The protocol state after the step is the one before it, or one that a move of the protocol leads to.
+
+A restart from disk keeps it, since the disk holds the memory. -/
+theorem state_eq_or_moves (x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start))
+    {i : ℕ} {q : ν} {l l' : Framework.RealStsMulticastMultisetLog.Local ν μ (RstsState σ μ)}
+    (before : (x.cfg i).nodes q = some l) (after : (x.cfg (i + 1)).nodes q = some l') :
+    l'.st.state = l.st.state ∨ ∃ time view, P.Moves q time view l.st.state l'.st.state := by
+  rcases step_local (x.step i) after with h | ⟨na, l₀, t, res, -, hl, -, hres, hst, -⟩ |
+      ⟨na, k, l₀, t, res, -, hl, -, -, hst, -⟩ | ⟨keep, t, -, -, hl, -⟩ |
+      ⟨keep, l₀, t, -, -, hl, hst, -⟩
+  · rw [before] at h
+    cases h
+    exact .inl rfl
+  · rw [before] at hl
+    cases hl
+    rw [hst]
+    cases e : na.event with
+    | tick =>
+      rw [e] at hres
+      rcases hres with rfl | ⟨s', moved, rfl⟩ | ⟨m, -, rfl⟩
+      · exact .inl rfl
+      · exact .inr ⟨t, l.st.view, moved⟩
+      · exact .inl rfl
+    | recv m =>
+      rw [e] at hres
+      subst hres
+      exact .inl rfl
+    | custom ev => exact ev.elim
+  · rw [before] at hl
+    cases hl
+    rw [hst]
+    exact .inl rfl
+  · rw [before] at hl
+    cases hl
+  · rw [before] at hl
+    cases hl
+    rw [hst]
+    cases keep
+    · exact .inl (by rw [disk_eq_st_of_nodes x i q l before]; rfl)
+    · exact .inl rfl
+
+/-- A validator's protocol state at a later step is reached from an earlier one by moves.
+
+Its state must be known at both steps.
+
+Between them it is known at every step, and each step keeps its state or makes one move. -/
+theorem moves_reach_of_nodes (x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start))
+    {m n : ℕ} (le : m ≤ n) {q : ν}
+    {l l' : Framework.RealStsMulticastMultisetLog.Local ν μ (RstsState σ μ)}
+    (atFirst : (x.cfg m).nodes q = some l) (atLast : (x.cfg n).nodes q = some l') :
+    Relation.ReflTransGen (fun s s' => ∃ time view, P.Moves q time view s s') l.st.state
+      l'.st.state := by
+  have reach : ∀ j, m ≤ j → j ≤ n → ∀ lj, (x.cfg j).nodes q = some lj →
+      Relation.ReflTransGen (fun s s' => ∃ time view, P.Moves q time view s s') l.st.state
+        lj.st.state := by
+    intro j hmj
+    induction j, hmj using Nat.le_induction with
+    | base =>
+      intro _ lj hlj
+      rw [atFirst] at hlj
+      cases hlj
+      exact .refl
+    | succ j hmj ih =>
+      intro hjn lj hlj
+      obtain ⟨lk, hlk⟩ := Option.ne_none_iff_exists'.mp
+        (nodes_ne_none_between x (q := q) hmj (Nat.le_of_succ_le hjn) (by simp [atFirst])
+          (by simp [atLast]))
+      rcases state_eq_or_moves x hlk hlj with same | moved
+      · rw [same]
+        exact ih (Nat.le_of_succ_le hjn) lk hlk
+      · exact .tail (ih (Nat.le_of_succ_le hjn) lk hlk) moved
+  exact reach n le le_rfl l' atLast
+
+/-- A validator whose state is known came online from its start state at an earlier step.
+
+From that step on its state is known. -/
+theorem exists_start_of_nodes (x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start)) :
+    ∀ n q l, (x.cfg n).nodes q = some l →
+      ∃ m ≤ n, ∃ l₀, (x.cfg m).nodes q = some l₀ ∧ l₀.st.state = start q
+  | 0 => by
+    intro q l hq
+    have := x.init.1 q
+    rw [getElem_config_eq_nodes, hq] at this
+    cases this
+  | n + 1 => by
+    intro q l' hq
+    rcases step_local (x.step n) hq with h | ⟨-, l, -, -, -, hl, -⟩ |
+        ⟨-, -, l, -, -, -, hl, -⟩ | ⟨keep, t, -, -, -, rfl⟩ | ⟨-, l, -, -, -, hl, -⟩
+    · obtain ⟨m, hm, rest⟩ := exists_start_of_nodes x n q l' h
+      exact ⟨m, Nat.le_succ_of_le hm, rest⟩
+    · obtain ⟨m, hm, rest⟩ := exists_start_of_nodes x n q l hl
+      exact ⟨m, Nat.le_succ_of_le hm, rest⟩
+    · obtain ⟨m, hm, rest⟩ := exists_start_of_nodes x n q l hl
+      exact ⟨m, Nat.le_succ_of_le hm, rest⟩
+    · exact ⟨n + 1, le_rfl, _, hq, rfl⟩
+    · obtain ⟨m, hm, rest⟩ := exists_start_of_nodes x n q l hl
+      exact ⟨m, Nat.le_succ_of_le hm, rest⟩
 
 /-! ### A result that uses both: it holds under the map's conditions -/
 
