@@ -1923,5 +1923,366 @@ theorem tickAtLatest_of_clockAtTime
     have : (t : ℝ) ≤ (r : ℝ) := by linarith
     exact_mod_cast this
 
+/-! ### The clocks of validators, directly on the framework's runs
+
+A validator acts at the reading of its own clock, and its readings only grow.
+
+Two validators' readings are compared through the real time of their steps.
+-/
+
+/-- Between two consecutive steps at which a validator's state is known, it is kept or moved.
+
+The move is at the reading of the validator's own clock before the step.
+
+It reads the validator's own record of its view before the step. -/
+theorem state_eq_or_moves_at_clock (x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start))
+    {i : ℕ} {q : ν} {l l' : Framework.RealStsMulticastMultisetLog.Local ν μ (RstsState σ μ)}
+    (before : (x.cfg i).nodes q = some l) (after : (x.cfg (i + 1)).nodes q = some l') :
+    l'.st.state = l.st.state ∨
+      ∃ t, (x.cfg i).clock q = some t ∧ P.Moves q t l.st.view l.st.state l'.st.state := by
+  rcases step_local (x.step i) after with h | ⟨na, l₀, t, res, -, hl, hclock, hres, hst, -⟩ |
+      ⟨na, k, l₀, t, res, -, hl, -, -, hst, -⟩ | ⟨keep, t, -, -, hl, -⟩ |
+      ⟨keep, l₀, t, -, -, hl, hst, -⟩
+  · rw [before] at h
+    cases h
+    exact .inl rfl
+  · rw [before] at hl
+    cases hl
+    rw [hst]
+    cases e : na.event with
+    | tick =>
+      rw [e] at hres
+      rcases hres with rfl | ⟨s', moved, rfl⟩ | ⟨m, -, rfl⟩
+      · exact .inl rfl
+      · exact .inr ⟨t, hclock, moved⟩
+      · exact .inl rfl
+    | recv m =>
+      rw [e] at hres
+      subst hres
+      exact .inl rfl
+    | custom ev => exact ev.elim
+  · rw [before] at hl
+    cases hl
+    rw [hst]
+    exact .inl rfl
+  · rw [before] at hl
+    cases hl
+  · rw [before] at hl
+    cases hl
+    rw [hst]
+    cases keep
+    · exact .inl (by rw [disk_eq_st_of_nodes x i q l before]; rfl)
+    · exact .inl rfl
+
+/-- A validator whose state is known has a clock. -/
+theorem clock_of_known (x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start)) {i : ℕ}
+    {q : ν} (known : (x.cfg i).nodes q ≠ none) : ∃ t, (x.cfg i).clock q = some t := by
+  have := x.clock_ne_none_of_getElem_ne_none (i := i) (v := q)
+    (by rwa [getElem_config_eq_nodes])
+  exact Option.ne_none_iff_exists'.mp this
+
+/-- The readings of a validator's clock only grow along a run. -/
+theorem own_clock_mono (x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start))
+    {i j : ℕ} {q : ν} {t t' : ℕ}
+    (hi : (x.cfg i).clock q = some t) (hj : (x.cfg j).clock q = some t') (le : i ≤ j) :
+    t ≤ t' :=
+  x.clock_le_of_le hi hj le
+
+/-- Two ticks, the second no earlier in the run, have readings ordered within two skews.
+
+The first skew bounds how far a clock change lies from the real time of its step.
+
+The second bounds how late after its reading a validator acts. -/
+theorem tick_readings_within_skew (x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start))
+    {Δa Δb : ℝ}
+    (hclock : Framework.RealStsMulticastMultisetLog.ClockWithinSkew Δa Δb x.toObservedRun)
+    (hacts : Framework.RealStsMulticastMultisetLog.ActsWithinSkew Δb x.toObservedRun)
+    {i j : ℕ} {p q : ν} {r r' : ℕ} (le : i ≤ j)
+    (hp : (x.cfg i).clock p = some r) (_tp : x.lbl i = .tick p)
+    (hq : (x.cfg j).clock q = some r') (tq : x.lbl j = .tick q) :
+    (r : ℝ) ≤ r' + Δa + Δb := by
+  obtain ⟨s, hs, hl⟩ := exists_setClock_of_clock x p r i hp
+  have h1 : (r : ℝ) - Δa ≤ x.stamp (s + 1) := (hclock s p r hl).1
+  have h2 : x.stamp (j + 1) ≤ (r' : ℝ) + Δb := hacts j q r' (.inl tq) hq
+  have h3 : x.stamp (s + 1) ≤ x.stamp (j + 1) :=
+    x.stamp_mono (Nat.succ_le_succ ((Nat.le_of_lt hs).trans le))
+  linarith
+
+/-- With one shared clock, two ticks have readings ordered as the run orders the ticks.
+
+The clocks are set at the real time of their reading, and every tick is taken at its reading. -/
+theorem tick_readings_mono_of_clockAtTime
+    (x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start))
+    (hclock : Framework.RealStsMulticastMultisetLog.ClockAtTime x.toObservedRun)
+    (hacts : Framework.RealStsMulticastMultisetLog.ActsWithinSkew 0 x.toObservedRun)
+    {i j : ℕ} {p q : ν} {r r' : ℕ} (le : i ≤ j)
+    (hp : (x.cfg i).clock p = some r) (tp : x.lbl i = .tick p)
+    (hq : (x.cfg j).clock q = some r') (tq : x.lbl j = .tick q) : r ≤ r' := by
+  have := tick_readings_within_skew x hclock hacts le hp tp hq tq
+  exact_mod_cast (by linarith : (r : ℝ) ≤ r')
+
+/-- With one shared clock, a tick at the reading `t` is taken at the real time `t`.
+
+The configuration that the tick leaves was entered no later than `t`. -/
+theorem tick_at_real_time (x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start))
+    (hclock : Framework.RealStsMulticastMultisetLog.ClockAtTime x.toObservedRun)
+    (hacts : Framework.RealStsMulticastMultisetLog.ActsWithinSkew 0 x.toObservedRun)
+    {i : ℕ} {p : ν} {t : ℕ} (hp : (x.cfg i).clock p = some t) (tp : x.lbl i = .tick p) :
+    x.stamp (i + 1) = t ∧ x.stamp i ≤ t := by
+  obtain ⟨s, hs, hl⟩ := exists_setClock_of_clock x p t i hp
+  have h1 : (t : ℝ) - 0 ≤ x.stamp (s + 1) := (hclock s p t hl).1
+  have h2 : x.stamp (i + 1) ≤ (t : ℝ) + 0 := hacts i p t (.inl tp) hp
+  have h3 : x.stamp (s + 1) ≤ x.stamp (i + 1) :=
+    x.stamp_mono (Nat.succ_le_succ (Nat.le_of_lt hs))
+  have h4 : x.stamp i ≤ x.stamp (i + 1) := x.stamp_mono (Nat.le_succ i)
+  constructor <;> linarith
+
+/-- An envelope that a tick of `v` puts on the wire carries a message that the protocol allows.
+
+The validator is its sender.
+
+The protocol allows the message at `v`'s clock reading before the step.
+
+It reads `v`'s state and its own record of its view before the step. -/
+theorem sends_at_clock (x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start))
+    {n : ℕ} {v : ν} (tick : x.lbl n = .tick v) {t : ℕ}
+    {l : Framework.RealStsMulticastMultisetLog.Local ν μ (RstsState σ μ)}
+    (clock : (x.cfg n).clock v = some t) (known : (x.cfg n).nodes v = some l)
+    {e : Framework.RealStsMulticastMultisetLog.Envelope ν μ}
+    (sent : e ∈ (x.cfg (n + 1)).sent - (x.cfg n).sent) :
+    e.sender = v ∧ P.Sends v t l.st.view l.st.state e.msg := by
+  have hstep := x.step n
+  rw [tick] at hstep
+  obtain ⟨-, l₀, t₀, res, hl, ht, hres, hc⟩ := hstep
+  have hl : (x.cfg n).nodes v = some l₀ := hl
+  rw [known] at hl
+  cases hl
+  have ht : (x.cfg n).clock v = some t₀ := ht
+  rw [clock] at ht
+  cases ht
+  have hc : x.cfg (n + 1) =
+      Framework.RealStsMulticastMultisetLog.applyNodeStepResult (P.toRsts start) v res (x.cfg n) :=
+    hc
+  rw [hc] at sent
+  rcases hres with rfl | ⟨s', -, rfl⟩ | ⟨m, hm, rfl⟩
+  · rw [applyNodeStepResult_nil _ _ _ _ l known] at sent
+    simp at sent
+  · rw [applyNodeStepResult_nil _ _ _ _ l known] at sent
+    simp at sent
+  · rw [applyNodeStepResult_send _ _ _ _ _ l known] at sent
+    have sent : e ∈ (⟨m, .all⟩ : Framework.RealStsMulticastMultisetLog.Addressed ν μ).sign v ::ₘ
+        (x.cfg n).sent - (x.cfg n).sent := sent
+    rw [← Multiset.singleton_add, Multiset.add_sub_cancel_right, Multiset.mem_singleton] at sent
+    subst sent
+    exact ⟨rfl, hm⟩
+
+/-- The same for a tick of `v` that a crash interrupts after some of its effects.
+
+An envelope that it puts on the wire carries a message that the protocol allows.
+
+The protocol allows it at `v`'s clock reading, state and record of its view before the step. -/
+theorem sends_at_clock_of_crashDuring
+    (x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start))
+    {n k : ℕ} {v : ν} (crash : x.lbl n = .crashDuring v .tick k) {t : ℕ}
+    {l : Framework.RealStsMulticastMultisetLog.Local ν μ (RstsState σ μ)}
+    (clock : (x.cfg n).clock v = some t) (known : (x.cfg n).nodes v = some l)
+    {e : Framework.RealStsMulticastMultisetLog.Envelope ν μ}
+    (sent : e ∈ (x.cfg (n + 1)).sent - (x.cfg n).sent) :
+    e.sender = v ∧ P.Sends v t l.st.view l.st.state e.msg := by
+  have hstep := x.step n
+  rw [crash] at hstep
+  obtain ⟨-, l₀, t₀, res, hl, ht, hres, hc⟩ := hstep
+  have hl : (x.cfg n).nodes v = some l₀ := hl
+  rw [known] at hl
+  cases hl
+  have ht : (x.cfg n).clock v = some t₀ := ht
+  rw [clock] at ht
+  cases ht
+  have hc : x.cfg (n + 1) =
+      Framework.RealStsMulticastMultisetLog.applyCrashDuring v res k (x.cfg n) := hc
+  rw [hc] at sent
+  rcases hres with rfl | ⟨s', -, rfl⟩ | ⟨m, hm, rfl⟩
+  · simp [Framework.RealStsMulticastMultisetLog.applyCrashDuring,
+      Framework.RealStsMulticastMultisetLog.applyEffects] at sent
+  · simp [Framework.RealStsMulticastMultisetLog.applyCrashDuring,
+      Framework.RealStsMulticastMultisetLog.applyEffects] at sent
+  · cases k with
+    | zero =>
+      simp [Framework.RealStsMulticastMultisetLog.applyCrashDuring,
+        Framework.RealStsMulticastMultisetLog.applyEffects] at sent
+    | succ k =>
+      have sent : e ∈ (⟨m, .all⟩ : Framework.RealStsMulticastMultisetLog.Addressed ν μ).sign v ::ₘ
+          (x.cfg n).sent - (x.cfg n).sent := by
+        simpa [Framework.RealStsMulticastMultisetLog.applyCrashDuring,
+          Framework.RealStsMulticastMultisetLog.applyEffects,
+          Framework.RealStsMulticastMultisetLog.applyEffect] using sent
+      rw [← Multiset.singleton_add, Multiset.add_sub_cancel_right, Multiset.mem_singleton] at sent
+      subst sent
+      exact ⟨rfl, hm⟩
+
+/-- Between two consecutive steps at which a validator's state is known, it is kept or moved.
+
+A move is a tick of the validator, at the reading of its own clock before the step.
+
+It reads the validator's own record of its view before the step. -/
+theorem state_eq_or_ticks_at_clock
+    (x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start))
+    {i : ℕ} {q : ν} {l l' : Framework.RealStsMulticastMultisetLog.Local ν μ (RstsState σ μ)}
+    (before : (x.cfg i).nodes q = some l) (after : (x.cfg (i + 1)).nodes q = some l') :
+    l'.st.state = l.st.state ∨ x.lbl i = .tick q ∧
+      ∃ t, (x.cfg i).clock q = some t ∧ P.Moves q t l.st.view l.st.state l'.st.state := by
+  rcases step_local (x.step i) after with h | ⟨na, l₀, t, res, hlbl, hl, hclock, hres, hst, -⟩ |
+      ⟨na, k, l₀, t, res, -, hl, -, -, hst, -⟩ | ⟨keep, t, -, -, hl, -⟩ |
+      ⟨keep, l₀, t, -, -, hl, hst, -⟩
+  · rw [before] at h
+    cases h
+    exact .inl rfl
+  · rw [before] at hl
+    cases hl
+    rw [hst]
+    rcases hlbl with ⟨tick, rfl⟩ | ⟨e, -, rfl⟩ | ⟨ev, -, rfl⟩
+    · rcases hres with rfl | ⟨s', moved, rfl⟩ | ⟨m, -, rfl⟩
+      · exact .inl rfl
+      · exact .inr ⟨tick, t, hclock, moved⟩
+      · exact .inl rfl
+    · have hres : res = ⟨⟨l.st.state, insert e.toSignedMsg.msg l.st.view⟩, []⟩ := hres
+      subst hres
+      exact .inl rfl
+    · exact ev.elim
+  · rw [before] at hl
+    cases hl
+    rw [hst]
+    exact .inl rfl
+  · rw [before] at hl
+    cases hl
+  · rw [before] at hl
+    cases hl
+    rw [hst]
+    cases keep
+    · exact .inl (by rw [disk_eq_st_of_nodes x i q l before]; rfl)
+    · exact .inl rfl
+
+/-- A known validator's state is its start state, or a move at an earlier step produced it.
+
+That move is a tick of the validator, at the reading of its own clock then.
+
+It reads the validator's state and its own record of its view then. -/
+theorem start_or_ticks_at_clock (x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start))
+    {n : ℕ} {q : ν} {l : Framework.RealStsMulticastMultisetLog.Local ν μ (RstsState σ μ)}
+    (isKnown : (x.cfg n).nodes q = some l) :
+    l.st.state = start q ∨ ∃ i < n, ∃ t lᵢ, x.lbl i = .tick q ∧ (x.cfg i).nodes q = some lᵢ ∧
+      (x.cfg i).clock q = some t ∧ P.Moves q t lᵢ.st.view lᵢ.st.state l.st.state := by
+  obtain ⟨m, hm, l₀, h₀, first⟩ := exists_start_of_nodes x n q l isKnown
+  -- From the step with the start state on, each state is the start state or a tick's move.
+  have key : ∀ j, m ≤ j → j ≤ n → ∀ lj, (x.cfg j).nodes q = some lj →
+      lj.st.state = start q ∨ ∃ i < j, ∃ t lᵢ, x.lbl i = .tick q ∧ (x.cfg i).nodes q = some lᵢ ∧
+        (x.cfg i).clock q = some t ∧ P.Moves q t lᵢ.st.view lᵢ.st.state lj.st.state := by
+    intro j hmj
+    induction j, hmj using Nat.le_induction with
+    | base =>
+      intro _ lj hlj
+      rw [h₀] at hlj
+      cases hlj
+      exact .inl first
+    | succ j hmj ih =>
+      intro hjn lj hlj
+      obtain ⟨lk, hlk⟩ := Option.ne_none_iff_exists'.mp
+        (nodes_ne_none_between x (q := q) hmj (Nat.le_of_succ_le hjn) (by simp [h₀])
+          (by simp [isKnown]))
+      rcases state_eq_or_ticks_at_clock x hlk hlj with same | ⟨tick, t, hclock, moved⟩
+      · rw [same]
+        rcases ih (Nat.le_of_succ_le hjn) lk hlk with h | ⟨i, hi, rest⟩
+        · exact .inl h
+        · exact .inr ⟨i, Nat.lt_succ_of_lt hi, rest⟩
+      · exact .inr ⟨j, Nat.lt_succ_self j, t, lk, tick, hlk, hclock, moved⟩
+  exact key n hm le_rfl l isKnown
+
+/-- The validator `q` comes online at step `n` of the run, its clock reading `t` there.
+
+Its state is unknown before the step and known after it. -/
+def ComesOnlineAt (x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start)) (q : ν)
+    (n t : ℕ) : Prop :=
+  (x.cfg n).nodes q = none ∧ (x.cfg (n + 1)).nodes q ≠ none ∧ (x.cfg n).clock q = some t
+
+/-- A validator comes online by a restart, which leaves its clock as it was.
+
+After the step it holds its start state, and its record of its view is empty. -/
+theorem comesOnlineAt_spec {x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start)}
+    {q : ν} {n t : ℕ} (online : ComesOnlineAt x q n t) :
+    (∃ keep, x.lbl n = .restart q keep) ∧ (x.cfg (n + 1)).clock q = some t ∧
+      (x.cfg (n + 1)).nodes q = some ⟨⟨start q, ∅⟩, ⟨start q, ∅⟩⟩ := by
+  obtain ⟨before, after, clock⟩ := online
+  obtain ⟨l', hl'⟩ := Option.ne_none_iff_exists'.mp after
+  rcases step_local (x.step n) hl' with h | ⟨-, l, -, -, -, hl, -⟩ |
+      ⟨-, -, l, -, -, -, hl, -⟩ | ⟨keep, t', hlbl, ht', -, rfl⟩ | ⟨-, l, -, -, -, hl, -⟩
+  · rw [before] at h
+    cases h
+  · rw [before] at hl
+    cases hl
+  · rw [before] at hl
+    cases hl
+  · rw [clock] at ht'
+    cases ht'
+    refine ⟨⟨keep, hlbl⟩, ?_, hl'⟩
+    have hstep := x.step n
+    rw [hlbl] at hstep
+    obtain ⟨-, t'', ht'', hc⟩ := hstep
+    rw [hc]
+    exact clock
+  · rw [before] at hl
+    cases hl
+
+/-- A validator whose state is known at a step came online at an earlier step. -/
+theorem exists_comesOnlineAt_of_nodes
+    (x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start)) :
+    ∀ n q, (x.cfg n).nodes q ≠ none → ∃ m < n, ∃ t, ComesOnlineAt x q m t
+  | 0 => by
+    intro q hq
+    have := x.init.1 q
+    rw [getElem_config_eq_nodes] at this
+    exact absurd this hq
+  | n + 1 => by
+    intro q hq
+    by_cases h : (x.cfg n).nodes q = none
+    · obtain ⟨l', hl'⟩ := Option.ne_none_iff_exists'.mp hq
+      rcases step_local (x.step n) hl' with h' | ⟨-, l, -, -, -, hl, -⟩ |
+          ⟨-, -, l, -, -, -, hl, -⟩ | ⟨keep, t', -, ht', -, -⟩ | ⟨-, l, -, -, -, hl, -⟩
+      · rw [h] at h'
+        cases h'
+      · rw [h] at hl
+        cases hl
+      · rw [h] at hl
+        cases hl
+      · exact ⟨n, Nat.lt_succ_self n, t', h, hq, ht'⟩
+      · rw [h] at hl
+        cases hl
+    · obtain ⟨m, hm, rest⟩ := exists_comesOnlineAt_of_nodes x n q h
+      exact ⟨m, Nat.lt_succ_of_lt hm, rest⟩
+
+/-- A validator comes online at most once, so at one step and at one reading of its clock.
+
+Its state stays known until it is corrupted, and a corrupted validator stays unknown. -/
+theorem comesOnlineAt_unique {x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start)}
+    {q : ν} {m m' t t' : ℕ} (online : ComesOnlineAt x q m t) (online' : ComesOnlineAt x q m' t') :
+    m = m' ∧ t = t' := by
+  have once {m m' t t'} (online : ComesOnlineAt x q m t) (online' : ComesOnlineAt x q m' t') :
+      ¬ m < m' := by
+    intro lt
+    exact nodes_ne_none_between x (q := q) lt (Nat.le_succ m') online.2.1 online'.2.1 online'.1
+  have same : m = m' := by
+    rcases Nat.lt_trichotomy m m' with lt | eq | gt
+    · exact absurd lt (once online online')
+    · exact eq
+    · exact absurd gt (once online' online)
+  subst same
+  have := online.2.2.symm.trans online'.2.2
+  exact ⟨rfl, Option.some.inj this⟩
+
+/-- Every later reading of a validator's clock is at least its reading where it came online. -/
+theorem le_clock_of_comesOnlineAt
+    {x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start)} {q : ν} {m t : ℕ}
+    (online : ComesOnlineAt x q m t) {i t' : ℕ} (le : m ≤ i) (clock : (x.cfg i).clock q = some t') :
+    t ≤ t' :=
+  x.clock_le_of_le online.2.2 clock le
 
 end EthLib.Consensus.Models.Network
