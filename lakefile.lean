@@ -37,6 +37,9 @@ require "leanprover-community" / "mathlib" @ git "v4.36.0"
 require VCVio from git "https://github.com/Verified-zkEVM/VCVio.git" @
   "de1c84d6a948a3f7f6b379d94dd4358904188b34"
 
+-- The framework for message-passing protocols, lean-sts, on its branch that follows these pins.
+require «sts-framework» from "../lean-sts"
+
 @[default_target]
 lean_lib «EthLib» where
   -- Lean v4.36.0, Source Files and Modules, section 5.4.
