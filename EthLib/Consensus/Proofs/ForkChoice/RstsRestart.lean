@@ -169,4 +169,213 @@ theorem forwardReachableWith_direct
       Store.ForwardReachableWith config checks anchorState anchorBlock l.disk.state.store :=
   restartNode_store reach (fun _ _ _ _ hs moved => moved.forwardReachableWith hs) x i v l hl
 
+/-! ## The rule after a restart, at a result -/
+
+/-- At a result, the confirmed block after a restart is the one of the store of the rule.
+
+Or it is the block confirmed before, not yet due for finality and in the chain of the head. -/
+theorem restartRoot_of_eq_ok {store : Store preset fork} {fcr : FastConfirmationStore}
+    {head rootBeforeRestart root : Root}
+    (h : store.getRestartResilientConfirmedRoot config fcr head rootBeforeRestart = .ok root) :
+    root = fcr.confirmedRoot ∨ root = rootBeforeRestart ∧
+      store.blockShouldBeFinalized config rootBeforeRestart = .ok false ∧
+      store.isAncestor ⟨head, .pending⟩ ⟨rootBeforeRestart, .pending⟩ = .ok true := by
+  unfold Store.getRestartResilientConfirmedRoot at h
+  simp only [bind, Except.bind, pure, Except.pure] at h
+  cases before : store.block rootBeforeRestart with
+  | error e => simp [before] at h
+  | ok beforeBlock =>
+  cases confirmed : store.block fcr.confirmedRoot with
+  | error e => simp [before, confirmed] at h
+  | ok confirmedBlock =>
+  simp only [before, confirmed] at h
+  -- The block before is at most as recent as the confirmed block, which stays.
+  by_cases older : beforeBlock.slot ≤ confirmedBlock.slot
+  · simp only [older, ↓reduceIte, Except.ok.injEq] at h
+    exact .inl h.symm
+  simp only [older, ↓reduceIte] at h
+  cases due : store.blockShouldBeFinalized config rootBeforeRestart with
+  | error e => simp [due] at h
+  | ok due' =>
+  -- A block due for finality leaves the confirmed block.
+  cases due' with
+  | true =>
+    simp only [due, ↓reduceIte, Except.ok.injEq] at h
+    exact .inl h.symm
+  | false =>
+  simp only [due, Bool.false_eq_true, ↓reduceIte] at h
+  cases onChain : store.isAncestor ⟨head, .pending⟩ ⟨rootBeforeRestart, .pending⟩ with
+  | error e => simp [onChain] at h
+  | ok onChain' =>
+  -- A block off the chain of the head leaves the confirmed block.
+  cases onChain' with
+  | false =>
+    simp only [onChain, Bool.not_false, ↓reduceIte, Except.ok.injEq] at h
+    exact .inl h.symm
+  | true =>
+    simp only [onChain, Bool.not_true, Bool.false_eq_true, ↓reduceIte, Except.ok.injEq] at h
+    exact .inr ⟨h.symm, rfl, rfl⟩
+
+/-- After a restart, the confirmed block of the rule is the finalized block of the store.
+
+Or the store finds a head, and the rule after a restart gives the block confirmed before.
+
+That block is then not yet due for finality, and in the chain of the head. -/
+theorem restartedFcr_confirmedRoot (store : Store preset fork) (rootBeforeRestart : Root) :
+    (restartedFcr config store rootBeforeRestart).confirmedRoot =
+        (getFastConfirmationStore store).confirmedRoot ∨
+      ∃ head, store.getHead config = .ok head ∧
+        (restartedFcr config store rootBeforeRestart).confirmedRoot = rootBeforeRestart ∧
+        store.getRestartResilientConfirmedRoot config (getFastConfirmationStore store) head.root
+          rootBeforeRestart = .ok rootBeforeRestart ∧
+        store.isAncestor ⟨head.root, .pending⟩ ⟨rootBeforeRestart, .pending⟩ = .ok true ∧
+        store.blockShouldBeFinalized config rootBeforeRestart = .ok false := by
+  cases found : store.getHead config with
+  | error e =>
+    left
+    simp only [restartedFcr, found]
+  | ok head =>
+  cases ruled : store.getRestartResilientConfirmedRoot config (getFastConfirmationStore store)
+      head.root rootBeforeRestart with
+  | error e =>
+    left
+    simp only [restartedFcr, found, ruled]
+  | ok root =>
+  have value : (restartedFcr config store rootBeforeRestart).confirmedRoot = root := by
+    simp only [restartedFcr, found, ruled]
+  rw [value]
+  rcases restartRoot_of_eq_ok ruled with fresh | ⟨rfl, notDue, ancestor⟩
+  · exact .inl fresh
+  · exact .inr ⟨head, rfl, rfl, ruled, ancestor, notDue⟩
+
+/-! ## Where a confirmed block comes from -/
+
+/-- A block is a confirmed block of the validator `p` from before step `i` of a run.
+
+It is the confirmed block of the start state of `p`, or a run of the rule at a tick of `p` gave it.
+
+Or a restart of `p` from its disk set it, as the finalized block of the store on disk. -/
+def ConfirmedBefore
+    (x : Framework.RealStsMulticastMultisetLog.Exec
+      (confirmingRestartNode config checks sources genesisTimeMs anchorState anchorBlock assignment
+        start)) (p : ValidatorIndex) (i : ℕ) (root : Root) : Prop :=
+  root = (start p).fcr.confirmedRoot ∨
+    -- A run of the rule at a tick, at the start of a slot, with the clock of the store in it.
+    (∃ j < i, x.lbl j = .tick p ∧ ∃ l l' t, (x.cfg j).nodes p = some l ∧
+      (x.cfg (j + 1)).nodes p = some l' ∧ (x.cfg j).clock p = some t ∧
+      ∃ slot, IsSlotStart config genesisTimeMs slot t ∧
+        l.st.state.store.getCurrentSlot config = .ok slot ∧
+        (∃ optimistic, l.st.state.store.onFastConfirmation config optimistic l.st.state.fcr =
+          .ok l'.st.state.fcr) ∧
+        root = l'.st.state.fcr.confirmedRoot) ∨
+    -- A restart from disk that left the finalized block of the store on disk as confirmed.
+    ∃ j < i, x.lbl j = .restart p false ∧ ∃ l l', (x.cfg j).nodes p = some l ∧
+      (x.cfg (j + 1)).nodes p = some l' ∧ root = l.disk.state.store.finalizedCheckpoint.root ∧
+      l'.st.state.fcr.confirmedRoot = root
+
+/-- A confirmed block from before a step is a confirmed block from before every later step. -/
+theorem ConfirmedBefore.mono
+    {x : Framework.RealStsMulticastMultisetLog.Exec
+      (confirmingRestartNode config checks sources genesisTimeMs anchorState anchorBlock assignment
+        start)} {p : ValidatorIndex} {i k : ℕ} {root : Root} (le : i ≤ k)
+    (h : ConfirmedBefore x p i root) : ConfirmedBefore x p k root := by
+  rcases h with h | ⟨j, lt, rest⟩ | ⟨j, lt, rest⟩
+  · exact .inl h
+  · exact .inr (.inl ⟨j, Nat.lt_of_lt_of_le lt le, rest⟩)
+  · exact .inr (.inr ⟨j, Nat.lt_of_lt_of_le lt le, rest⟩)
+
+/-- Directly on the framework's runs, with no condition: the origin of every confirmed block.
+
+At each step of every run, take a validator whose state is known.
+
+Its confirmed block is one of its confirmed blocks from before that step, in memory and on disk. -/
+theorem confirmedBefore_of_nodes
+    (x : Framework.RealStsMulticastMultisetLog.Exec
+      (confirmingRestartNode config checks sources genesisTimeMs anchorState anchorBlock assignment
+        start)) :
+    ∀ i p l, (x.cfg i).nodes p = some l →
+      ConfirmedBefore x p i l.st.state.fcr.confirmedRoot ∧
+        ConfirmedBefore x p i l.disk.state.fcr.confirmedRoot
+  | 0 => by
+    intro p l hp
+    have := x.init.1 p
+    rw [getElem_eq_nodes, hp] at this
+    cases this
+  | i + 1 => by
+    intro p l' hp
+    have before := confirmedBefore_of_nodes x i
+    have later : ∀ {root}, ConfirmedBefore x p i root → ConfirmedBefore x p (i + 1) root :=
+      ConfirmedBefore.mono (Nat.le_succ i)
+    rcases step_local (x.step i) hp with same | ⟨na, l, t, res, acted, hl, ht, hres, hst, hdisk⟩ |
+        ⟨na, k, l, t, res, -, hl, -, hres, hst, hdisk⟩ | ⟨keep, t, -, -, -, rfl⟩ |
+        ⟨keep, l, t, restarted, -, hl, hst, hdisk⟩
+    · exact ⟨later (before p l' same).1, later (before p l' same).2⟩
+    · -- A completed reaction: the memory and the disk hold its new state.
+      have hdisk : l'.disk = l'.st := by rw [hdisk, hst]
+      rw [hdisk]
+      suffices ConfirmedBefore x p (i + 1) l'.st.state.fcr.confirmedRoot from ⟨this, this⟩
+      cases na with
+      | tick =>
+        have ticked : x.lbl i = .tick p := by
+          rcases acted with ⟨ticked, -⟩ | ⟨e, -, wrong⟩ | ⟨ev, -, wrong⟩
+          · exact ticked
+          · cases wrong
+          · cases wrong
+        rcases hres with rfl | ⟨s', hm, rfl⟩ | ⟨m, -, rfl⟩
+        · rw [hst]
+          exact later (before p l hl).1
+        · rcases hm.fcr_eq_or with ⟨same, -⟩ | ⟨slot, slotStart, -, -, -, current, -, ran, -⟩
+          · rw [hst]
+            show ConfirmedBefore x p (i + 1) s'.fcr.confirmedRoot
+            rw [same]
+            exact later (before p l hl).1
+          · -- A run of the rule at this tick.
+            refine .inr (.inl ⟨i, Nat.lt_succ_self i, ticked, l, l', t, hl, hp, ht, slot,
+              slotStart, current, ?_, rfl⟩)
+            rw [hst]
+            exact ran
+        · rw [hst]
+          exact later (before p l hl).1
+      | deliver e =>
+        subst hres
+        rw [hst]
+        exact later (before p l hl).1
+      | custom ev => exact ev.elim
+    · -- A crash during a reaction: the memory stays, and the node writes nothing to its disk.
+      have kept : l'.disk = l.disk := by
+        rcases hdisk with kept | ⟨d, written, -⟩
+        · exact kept
+        · cases na with
+          | tick => rcases hres with rfl | ⟨s', -, rfl⟩ | ⟨m, -, rfl⟩ <;> simp at written
+          | deliver e =>
+            subst hres
+            simp at written
+          | custom ev => exact ev.elim
+      rw [hst, kept]
+      exact ⟨later (before p l hl).1, later (before p l hl).2⟩
+    · -- The validator comes online with its start state.
+      exact ⟨.inl rfl, .inl rfl⟩
+    · -- A restart.
+      rw [hdisk]
+      refine ⟨?_, later (before p l hl).2⟩
+      cases keep with
+      | true =>
+        rw [hst]
+        exact later (before p l hl).1
+      | false =>
+        rw [hst]
+        show ConfirmedBefore x p (i + 1)
+          (restartedFcr config l.disk.state.store l.disk.state.fcr.confirmedRoot).confirmedRoot
+        rcases restartedFcr_confirmedRoot (config := config) l.disk.state.store
+            l.disk.state.fcr.confirmedRoot with fresh | ⟨-, -, kept, -⟩
+        · -- The finalized block of the store on disk, which this restart left.
+          have left :
+              l'.st.state.fcr.confirmedRoot = l.disk.state.store.finalizedCheckpoint.root := by
+            rw [hst]
+            exact fresh
+          rw [fresh]
+          exact .inr (.inr ⟨i, Nat.lt_succ_self i, restarted, l, l', hl, hp, rfl, left⟩)
+        · rw [kept]
+          exact later (before p l hl).2
+
 end EthLib.Consensus.Models.Network
