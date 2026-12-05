@@ -35,7 +35,7 @@ abbrev honestNode (config : Config) (checks : SignatureChecks)
     (anchorBlock : BeaconBlock preset fork) (assignment : Assignment preset)
     (genesisTimeMs : UInt64) (anchor : Store preset fork) :
     Framework.RealStsMulticastMultisetLog.Protocol ValidatorIndex (Message preset fork)
-      (RNode (Store preset fork) (Message preset fork)) Empty :=
+      (RstsState (Store preset fork) (Message preset fork)) Empty :=
   (honestForkChoice config checks sources anchorState anchorBlock assignment
     genesisTimeMs).toRsts fun _ => anchor
 
@@ -47,7 +47,7 @@ abbrev confirmingNode (config : Config) (checks : SignatureChecks)
     (anchorState : BeaconState preset fork) (anchorBlock : BeaconBlock preset fork)
     (assignment : Assignment preset) (start : ValidatorIndex → ConfirmingState preset fork) :
     Framework.RealStsMulticastMultisetLog.Protocol ValidatorIndex (Message preset fork)
-      (RNode (ConfirmingState preset fork) (Message preset fork)) Empty :=
+      (RstsState (ConfirmingState preset fork) (Message preset fork)) Empty :=
   (honestConfirming config checks sources genesisTimeMs anchorState anchorBlock
     assignment).toRsts start
 

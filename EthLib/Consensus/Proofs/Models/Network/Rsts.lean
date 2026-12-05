@@ -16,11 +16,11 @@ The framework is the library `RealStsMulticastMultisetLog` of lean-sts.
 namespace EthLib.Consensus.Models.Network
 
 /-- The state of a node of the framework that runs a protocol of the network model. -/
-structure RNode (σ μ : Type) where
+structure RstsState (σ μ : Type) where
   /-- The state of the protocol. -/
-  st : σ
+  state : σ
   /-- The node's own record of its view: the messages that it has received or sent. -/
-  seen : Set μ
+  view : Set μ
 
 namespace Protocol
 
@@ -34,16 +34,16 @@ The node sends the message to every validator.
 
 A delivery adds the message to the node's record of its view. -/
 def toRsts (P : Protocol ν μ σ κ) (start : ν → σ) :
-    Framework.RealStsMulticastMultisetLog.Protocol ν μ (RNode σ μ) Empty where
+    Framework.RealStsMulticastMultisetLog.Protocol ν μ (RstsState σ μ) Empty where
   -- The node starts from its state in `start` at any reading of its clock, and has seen nothing.
   init _ p := ⟨start p, ∅⟩
   step p r s e res :=
     match e with
-    | .tick => res = ⟨s, []⟩ ∨ (∃ s', P.Moves p r s.seen s.st s' ∧ res = ⟨⟨s', s.seen⟩, []⟩) ∨
+    | .tick => res = ⟨s, []⟩ ∨ (∃ s', P.Moves p r s.view s.state s' ∧ res = ⟨⟨s', s.view⟩, []⟩) ∨
         -- A message that the node sends enters its own view, as in the network model.
-        (∃ m, P.Sends p r s.seen s.st m ∧
-          res = ⟨⟨s.st, insert m s.seen⟩, [.send ⟨m, .all⟩]⟩)
-    | .recv m => res = ⟨⟨s.st, insert m.msg s.seen⟩, []⟩
+        (∃ m, P.Sends p r s.view s.state m ∧
+          res = ⟨⟨s.state, insert m s.view⟩, [.send ⟨m, .all⟩]⟩)
+    | .recv m => res = ⟨⟨s.state, insert m.msg s.view⟩, []⟩
     | .custom ev => ev.elim
   total := by
     intro p r s e
