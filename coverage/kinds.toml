@@ -38,6 +38,7 @@ refinement = [
   # The fork choice of the specification over runs of the rsts framework, through the map.
   "EthLib.Consensus.Proofs.ForkChoice.RstsDuties",
   "EthLib.Consensus.Proofs.ForkChoice.RstsPremises",
+  "EthLib.Consensus.Proofs.ForkChoice.RstsResults",
   "EthLib.Consensus.Proofs.ForkChoice.Supporters",
   "EthLib.Consensus.Proofs.ForkChoice.VoteDelivery",
   # The justification and finality of the state transition against Casper FFG and the stake.
