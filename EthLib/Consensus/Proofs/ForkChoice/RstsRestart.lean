@@ -378,4 +378,52 @@ theorem confirmedBefore_of_nodes
         · rw [kept]
           exact later (before p l hl).2
 
+/-! ## The confirmed block after a restart from disk -/
+
+/-- At a restart from disk of a validator whose state was known, on every run with no condition.
+
+The store is the one on disk, and the confirmed block is its finalized one or the one on disk.
+
+In the second case the store finds a head, and the rule after a restart gives that block.
+
+That block is in the chain of the head, not yet due for finality, and a confirmed block from before.
+-/
+theorem restart_confirmedRoot
+    (x : Framework.RealStsMulticastMultisetLog.Exec
+      (confirmingRestartNode config checks sources genesisTimeMs anchorState anchorBlock assignment
+        start)) {i : ℕ} {p : ValidatorIndex} (restarts : x.lbl i = .restart p false)
+    {l l' : Framework.RealStsMulticastMultisetLog.Local ValidatorIndex (Message preset fork)
+      (RstsState (ConfirmingState preset fork) (Message preset fork))}
+    (before : (x.cfg i).nodes p = some l) (after : (x.cfg (i + 1)).nodes p = some l') :
+    l'.st.state.store = l.disk.state.store ∧
+      (l'.st.state.fcr.confirmedRoot = (getFastConfirmationStore l'.st.state.store).confirmedRoot ∨
+        ∃ head, l'.st.state.store.getHead config = .ok head ∧
+          l'.st.state.fcr.confirmedRoot = l.disk.state.fcr.confirmedRoot ∧
+          l'.st.state.store.getRestartResilientConfirmedRoot config
+            (getFastConfirmationStore l'.st.state.store) head.root l.disk.state.fcr.confirmedRoot =
+            .ok l.disk.state.fcr.confirmedRoot ∧
+          l'.st.state.store.isAncestor ⟨head.root, .pending⟩
+            ⟨l.disk.state.fcr.confirmedRoot, .pending⟩ = .ok true ∧
+          l'.st.state.store.blockShouldBeFinalized config l.disk.state.fcr.confirmedRoot =
+            .ok false ∧
+          ConfirmedBefore x p i l.disk.state.fcr.confirmedRoot) := by
+  -- The step is a restart from disk of the validator, whose state was known.
+  have stepped := x.step i
+  rw [restarts] at stepped
+  obtain ⟨-, t, -, moved⟩ := stepped
+  have hl : (x.cfg i)[p] = some l := before
+  rw [moved] at after
+  have after : some ({ l with st := restartFromDisk config l.disk } :
+      Framework.RealStsMulticastMultisetLog.Local ValidatorIndex (Message preset fork)
+        (RstsState (ConfirmingState preset fork) (Message preset fork))) = some l' := by
+    rw [← after]
+    simp [Framework.RealStsMulticastMultisetLog.Config.setNode, hl]
+  cases after
+  refine ⟨rfl, ?_⟩
+  rcases restartedFcr_confirmedRoot (config := config) l.disk.state.store
+      l.disk.state.fcr.confirmedRoot with fresh | ⟨head, found, kept, ruled, ancestor, notDue⟩
+  · exact .inl fresh
+  · exact .inr ⟨head, found, kept, ruled, ancestor, notDue,
+      (confirmedBefore_of_nodes x i p l before).2⟩
+
 end EthLib.Consensus.Models.Network
