@@ -42,6 +42,8 @@ refinement = [
   "EthLib.Consensus.Proofs.ForkChoice.RstsWitness",
   "EthLib.Consensus.Proofs.ForkChoice.Supporters",
   "EthLib.Consensus.Proofs.ForkChoice.VoteDelivery",
+  # The specification's confirmed block after a restart, directly on runs of the rsts framework.
+  "EthLib.Consensus.Proofs.ForkChoice.RstsRestart",
   # The justification and finality of the state transition against Casper FFG and the stake.
   "EthLib.Consensus.Proofs.Transition.FfgFinality",
   "EthLib.Consensus.Proofs.Transition.FfgFinalityChain",
