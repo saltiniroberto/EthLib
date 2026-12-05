@@ -1387,6 +1387,436 @@ theorem exists_start_of_nodes (x : Framework.RealStsMulticastMultisetLog.Exec (P
     · obtain ⟨m, hm, rest⟩ := exists_start_of_nodes x n q l hl
       exact ⟨m, Nat.le_succ_of_le hm, rest⟩
 
+/-! ### Views and the wire, directly on the framework's runs -/
+
+section AnyProtocol
+
+variable {τ Ev : Type}
+
+/-- After a step, a signed message in a validator's view was in it before, or is on the wire. -/
+theorem step_mem_view {Pr : Framework.RealStsMulticastMultisetLog.Protocol ν μ τ Ev}
+    {a : Framework.RealStsMulticastMultisetLog.Action ν μ Ev}
+    {c c' : Framework.RealStsMulticastMultisetLog.Config ν μ τ}
+    (hstep : Framework.RealStsMulticastMultisetLog.Step Pr a c c') (v : ν)
+    {sm : Framework.RealStsMulticastMultisetLog.SignedMsg ν μ} :
+    sm ∈ c'.view v → sm ∈ c.view v ∨ ∃ e ∈ c.sent, e.toSignedMsg = sm := by
+  refine hstep.elim (motive := fun _ d d' => sm ∈ d'.view v →
+      sm ∈ d.view v ∨ ∃ e ∈ d.sent, e.toSignedMsg = sm)
+    ?setClock ?tick ?deliver ?deliverAdv ?corrupt ?crash ?crashDuring ?restart ?custom
+    ?adversarial
+  case tick =>
+    intro d w _ _ res _ _ _ _ _ hm
+    rw [Framework.RealStsMulticastMultisetLog.applyNodeStepResult_view] at hm
+    exact .inl hm
+  case custom =>
+    intro d w _ _ _ res _ _ _ _ _ _ hm
+    rw [Framework.RealStsMulticastMultisetLog.applyNodeStepResult_view] at hm
+    exact .inl hm
+  case deliver =>
+    intro d w e _ _ res hsent _ _ _ _ _ _ hm
+    rw [Framework.RealStsMulticastMultisetLog.applyNodeStepResult_view,
+      Framework.RealStsMulticastMultisetLog.receive_view] at hm
+    split_ifs at hm with hw
+    · subst hw
+      rcases Finset.mem_insert.mp hm with rfl | hm
+      · exact .inr ⟨e, hsent, rfl⟩
+      · exact .inl hm
+    · exact .inl hm
+  case deliverAdv =>
+    intro d w e hsent _ _ hm
+    rw [Framework.RealStsMulticastMultisetLog.receive_view] at hm
+    split_ifs at hm with hw
+    · subst hw
+      rcases Finset.mem_insert.mp hm with rfl | hm
+      · exact .inr ⟨e, hsent, rfl⟩
+      · exact .inl hm
+    · exact .inl hm
+  case crashDuring =>
+    intro d w na k _ _ res hen _ _ _ hm
+    rw [Framework.RealStsMulticastMultisetLog.applyCrashDuring_view] at hm
+    cases na with
+    | tick => exact .inl hm
+    | custom ev => exact .inl hm
+    | deliver e =>
+      obtain ⟨-, -, -, -, -, -, hsent, -⟩ := hen
+      rw [Framework.RealStsMulticastMultisetLog.NodeAction.prepare_deliver,
+        Framework.RealStsMulticastMultisetLog.receive_view] at hm
+      split_ifs at hm with hw
+      · subst hw
+        rcases Finset.mem_insert.mp hm with rfl | hm
+        · exact .inr ⟨e, hsent, rfl⟩
+        · exact .inl hm
+      · exact .inl hm
+  all_goals (intros; rename_i hm; exact .inl hm)
+
+/-- On every run, each signed message in a validator's view is carried by an envelope on the wire.
+-/
+theorem exists_sent_of_mem_view {Pr : Framework.RealStsMulticastMultisetLog.Protocol ν μ τ Ev}
+    (x : Framework.RealStsMulticastMultisetLog.Exec Pr) :
+    ∀ i v, ∀ sm ∈ (x.cfg i).view v, ∃ e ∈ (x.cfg i).sent, e.toSignedMsg = sm
+  | 0 => by
+    intro v sm hm
+    rw [x.init.2.2.1 v] at hm
+    simp at hm
+  | i + 1 => by
+    intro v sm hm
+    have grows := (x.step i).sent_le
+    rcases step_mem_view (x.step i) v hm with h | ⟨e, he, rfl⟩
+    · obtain ⟨e, he, rfl⟩ := exists_sent_of_mem_view x i v sm h
+      exact ⟨e, Multiset.mem_of_le grows he, rfl⟩
+    · exact ⟨e, Multiset.mem_of_le grows he, rfl⟩
+
+end AnyProtocol
+
+section AnyRstsProtocol
+
+variable {Ev : Type}
+
+omit [DecidableEq ν] [DecidableEq μ] in
+/-- The wire of a later configuration holds every message on the wire of an earlier one. -/
+theorem sentOf_subset_of_le
+    {c c' : Framework.RealStsMulticastMultisetLog.Config ν μ (RstsState σ μ)}
+    (le : c.sent ≤ c'.sent) : sentOf c ⊆ sentOf c' := by
+  rintro m ⟨e, he, rfl⟩
+  exact ⟨e, Multiset.mem_of_le le he, rfl⟩
+
+omit [DecidableEq ν] [DecidableEq μ] in
+/-- A validator's view in the network model grows with its delivered messages and the wire. -/
+theorem viewOf_subset_of_le
+    {c c' : Framework.RealStsMulticastMultisetLog.Config ν μ (RstsState σ μ)} {v : ν}
+    (view : c.view v ⊆ c'.view v) (le : c.sent ≤ c'.sent) : viewOf c v ⊆ viewOf c' v := by
+  rintro m (⟨sm, hsm, rfl⟩ | ⟨e, he, hs, rfl⟩)
+  · exact .inl ⟨sm, view hsm, rfl⟩
+  · exact .inr ⟨e, Multiset.mem_of_le le he, hs, rfl⟩
+
+/-- On every run, the wire only grows. -/
+theorem sentOf_mono
+    {Pr : Framework.RealStsMulticastMultisetLog.Protocol ν μ (RstsState σ μ) Ev}
+    (x : Framework.RealStsMulticastMultisetLog.Exec Pr) {i j : ℕ} (le : i ≤ j) :
+    sentOf (x.cfg i) ⊆ sentOf (x.cfg j) :=
+  sentOf_subset_of_le (x.sent_mono le)
+
+/-- On every run, each validator's view in the network model only grows. -/
+theorem viewOf_mono
+    {Pr : Framework.RealStsMulticastMultisetLog.Protocol ν μ (RstsState σ μ) Ev}
+    (x : Framework.RealStsMulticastMultisetLog.Exec Pr) (v : ν) {i j : ℕ} (le : i ≤ j) :
+    viewOf (x.cfg i) v ⊆ viewOf (x.cfg j) v :=
+  viewOf_subset_of_le (x.view_mono v le) (x.sent_mono le)
+
+/-- On every run, each validator's view in the network model holds only messages on the wire. -/
+theorem viewOf_subset_sentOf
+    {Pr : Framework.RealStsMulticastMultisetLog.Protocol ν μ (RstsState σ μ) Ev}
+    (x : Framework.RealStsMulticastMultisetLog.Exec Pr) (i : ℕ) (v : ν) :
+    viewOf (x.cfg i) v ⊆ sentOf (x.cfg i) := by
+  rintro m (⟨sm, hsm, rfl⟩ | ⟨e, he, -, rfl⟩)
+  · obtain ⟨e, he, rfl⟩ := exists_sent_of_mem_view x i v sm hsm
+    exact ⟨e, he, rfl⟩
+  · exact ⟨e, he, rfl⟩
+
+end AnyRstsProtocol
+
+omit [DecidableEq ν] [DecidableEq μ] in
+/-- A reaction of the protocol keeps every message of the node's own record of its view. -/
+theorem toRsts_view_subset {p : ν} {t : ℕ} {s : RstsState σ μ}
+    {e : Framework.RealStsMulticastMultisetLog.Event ν μ Empty}
+    {res : Framework.RealStsMulticastMultisetLog.NodeStepResult ν (RstsState σ μ) μ}
+    (hres : (P.toRsts start).step p t s e res) : s.view ⊆ res.state.view := by
+  cases e with
+  | tick =>
+    rcases hres with rfl | ⟨s', -, rfl⟩ | ⟨m, -, rfl⟩
+    · exact subset_rfl
+    · exact subset_rfl
+    · exact Set.subset_insert _ _
+  | recv m =>
+    subst hres
+    exact Set.subset_insert _ _
+  | custom ev => exact ev.elim
+
+/-- One step keeps each known node's record of its view in its view in the network model.
+
+It holds of the record in memory and of the record on disk. -/
+theorem step_view_subset_viewOf {a : Framework.RealStsMulticastMultisetLog.Action ν μ Empty}
+    {c c' : Framework.RealStsMulticastMultisetLog.Config ν μ (RstsState σ μ)}
+    (hstep : Framework.RealStsMulticastMultisetLog.Step (P.toRsts start) a c c')
+    (hc : ∀ q l, c.nodes q = some l → l.st.view ⊆ viewOf c q ∧ l.disk.view ⊆ viewOf c q) :
+    ∀ q l, c'.nodes q = some l → l.st.view ⊆ viewOf c' q ∧ l.disk.view ⊆ viewOf c' q := by
+  have grows : ∀ q, viewOf c q ⊆ viewOf c' q := fun q =>
+    viewOf_subset_of_le (hstep.view_subset q) hstep.sent_le
+  refine hstep.elim (motive := fun _ d d' =>
+      (∀ q l, d.nodes q = some l → l.st.view ⊆ viewOf d q ∧ l.disk.view ⊆ viewOf d q) →
+      (∀ q, viewOf d q ⊆ viewOf d' q) →
+      ∀ q l, d'.nodes q = some l → l.st.view ⊆ viewOf d' q ∧ l.disk.view ⊆ viewOf d' q)
+    ?setClock ?tick ?deliver ?deliverAdv ?corrupt ?crash ?crashDuring ?restart ?custom
+    ?adversarial hc grows
+  case tick =>
+    intro d w l t res _ _ hl _ hres hc grows q l' hq
+    rcases applyNodeStepResult_nodes hq with ⟨rfl, hst, hdisk⟩ | ⟨-, h⟩
+    · have old := (hc w l hl).1.trans (grows w)
+      have keeps : res.state.view ⊆
+          viewOf (Framework.RealStsMulticastMultisetLog.applyNodeStepResult (P.toRsts start) w res
+            d) w := by
+        rcases hres with rfl | ⟨s', -, rfl⟩ | ⟨m, -, rfl⟩
+        · exact old
+        · exact old
+        · refine Set.insert_subset_iff.mpr ⟨?_, old⟩
+          rw [applyNodeStepResult_send _ _ _ _ _ l hl]
+          exact .inr ⟨_, Multiset.mem_cons_self _ _, rfl, rfl⟩
+      rw [hst, hdisk]
+      exact ⟨keeps, keeps⟩
+    · obtain ⟨h1, h2⟩ := hc q l' h
+      exact ⟨h1.trans (grows q), h2.trans (grows q)⟩
+  case deliver =>
+    intro d w e l t res _ _ _ _ hl _ hres hc grows q l' hq
+    rcases applyNodeStepResult_nodes hq with ⟨rfl, hst, hdisk⟩ | ⟨-, h⟩
+    · have old := (hc w l hl).1.trans (grows w)
+      have keeps : res.state.view ⊆
+          viewOf (Framework.RealStsMulticastMultisetLog.applyNodeStepResult (P.toRsts start) w res
+            (Framework.RealStsMulticastMultisetLog.receive w e.toSignedMsg d)) w := by
+        subst hres
+        refine Set.insert_subset_iff.mpr ⟨?_, old⟩
+        refine .inl ⟨e.toSignedMsg, ?_, rfl⟩
+        rw [Framework.RealStsMulticastMultisetLog.applyNodeStepResult_view,
+          Framework.RealStsMulticastMultisetLog.receive_view_self]
+        exact Finset.mem_insert_self _ _
+      rw [hst, hdisk]
+      exact ⟨keeps, keeps⟩
+    · obtain ⟨h1, h2⟩ := hc q l' h
+      exact ⟨h1.trans (grows q), h2.trans (grows q)⟩
+  case crashDuring =>
+    intro d w na k l t res _ hl _ hres hc grows q l' hq
+    rcases applyCrashDuring_nodes hq with ⟨rfl, l₀, hl₀, hst, hdisk⟩ | ⟨-, h⟩
+    · have hl₀ : d.nodes w = some l₀ := by cases na <;> exact hl₀
+      obtain ⟨h1, h2⟩ := hc w l₀ hl₀
+      rw [hst]
+      refine ⟨h1.trans (grows w), ?_⟩
+      rcases hdisk with e | ⟨dd, hd, -⟩
+      · rw [e]
+        exact h2.trans (grows w)
+      · exact absurd hd (toRsts_write_not_mem hres dd)
+    · have h : d.nodes q = some l' := by cases na <;> exact h
+      obtain ⟨h1, h2⟩ := hc q l' h
+      exact ⟨h1.trans (grows q), h2.trans (grows q)⟩
+  case corrupt =>
+    intro d w _ hc grows q l' hq
+    by_cases h : w = q
+    · subst h
+      simp [Framework.RealStsMulticastMultisetLog.Config.setNode] at hq
+    · have hq : (if w = q then none else d.nodes q) = some l' := hq
+      simp only [h, ↓reduceIte] at hq
+      obtain ⟨h1, h2⟩ := hc q l' hq
+      exact ⟨h1.trans (grows q), h2.trans (grows q)⟩
+  case restart =>
+    intro d w keep t _ _ _ hc grows q l' hq
+    by_cases h : w = q
+    · subst h
+      cases hl : d.nodes w with
+      | none =>
+        have hq : some ((P.toRsts start).initialLocal w t) = some l' := by
+          simpa [Framework.RealStsMulticastMultisetLog.Config.setNode, getElem_eq_nodes, hl]
+            using hq
+        cases hq
+        exact ⟨Set.empty_subset _, Set.empty_subset _⟩
+      | some l =>
+        have hq : some ({ l with
+            st := ((P.toRsts start).restart t keep (if keep then l.st else l.disk)) } :
+            Framework.RealStsMulticastMultisetLog.Local ν μ (RstsState σ μ)) = some l' := by
+          simpa [Framework.RealStsMulticastMultisetLog.Config.setNode, getElem_eq_nodes, hl]
+            using hq
+        cases hq
+        obtain ⟨h1, h2⟩ := hc w l hl
+        refine ⟨?_, h2.trans (grows w)⟩
+        cases keep
+        · exact h2.trans (grows w)
+        · exact h1.trans (grows w)
+    · have hq : (if w = q then _ else d.nodes q) = some l' := hq
+      simp only [h, ↓reduceIte] at hq
+      obtain ⟨h1, h2⟩ := hc q l' hq
+      exact ⟨h1.trans (grows q), h2.trans (grows q)⟩
+  case custom => intro d w ev; exact ev.elim
+  all_goals
+    intros
+    rename_i hc grows q l' hq
+    obtain ⟨h1, h2⟩ := hc q l' hq
+    exact ⟨h1.trans (grows q), h2.trans (grows q)⟩
+
+/-- On every run, a known node's record of its view is in its view in the network model.
+
+It holds of the record in memory and of the record on disk. -/
+theorem view_subset_viewOf (x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start)) :
+    ∀ i q l, (x.cfg i).nodes q = some l →
+      l.st.view ⊆ viewOf (x.cfg i) q ∧ l.disk.view ⊆ viewOf (x.cfg i) q
+  | 0 => by
+    intro q l hq
+    have := x.init.1 q
+    rw [getElem_config_eq_nodes, hq] at this
+    cases this
+  | i + 1 => step_view_subset_viewOf (x.step i) (view_subset_viewOf x i)
+
+/-- On every run, a known node's record of its view holds only messages on the wire. -/
+theorem view_subset_sentOf (x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start))
+    {i : ℕ} {q : ν} {l : Framework.RealStsMulticastMultisetLog.Local ν μ (RstsState σ μ)}
+    (isKnown : (x.cfg i).nodes q = some l) : l.st.view ⊆ sentOf (x.cfg i) :=
+  (view_subset_viewOf x i q l isKnown).1.trans (viewOf_subset_sentOf x i q)
+
+/-- Between two consecutive steps at which a node's state is known, its record only grows. -/
+theorem view_subset_succ (x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start))
+    {i : ℕ} {q : ν} {l l' : Framework.RealStsMulticastMultisetLog.Local ν μ (RstsState σ μ)}
+    (before : (x.cfg i).nodes q = some l) (after : (x.cfg (i + 1)).nodes q = some l') :
+    l.st.view ⊆ l'.st.view := by
+  rcases step_local (x.step i) after with h | ⟨na, l₀, t, res, -, hl, -, hres, hst, -⟩ |
+      ⟨na, k, l₀, t, res, -, hl, -, -, hst, -⟩ | ⟨keep, t, -, -, hl, -⟩ |
+      ⟨keep, l₀, t, -, -, hl, hst, -⟩
+  · rw [before] at h
+    cases h
+    exact subset_rfl
+  · rw [before] at hl
+    cases hl
+    rw [hst]
+    exact toRsts_view_subset hres
+  · rw [before] at hl
+    cases hl
+    rw [hst]
+  · rw [before] at hl
+    cases hl
+  · rw [before] at hl
+    cases hl
+    rw [hst]
+    cases keep
+    · show l.st.view ⊆ l.disk.view
+      rw [disk_eq_st_of_nodes x i q l before]
+    · exact subset_rfl
+
+/-- A node's record of its view at a later step holds its record at an earlier one.
+
+Its state must be known at both steps. -/
+theorem view_mono_of_nodes (x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start))
+    {m n : ℕ} (le : m ≤ n) {q : ν}
+    {l l' : Framework.RealStsMulticastMultisetLog.Local ν μ (RstsState σ μ)}
+    (atFirst : (x.cfg m).nodes q = some l) (atLast : (x.cfg n).nodes q = some l') :
+    l.st.view ⊆ l'.st.view := by
+  have grows : ∀ j, m ≤ j → j ≤ n → ∀ lj, (x.cfg j).nodes q = some lj → l.st.view ⊆ lj.st.view := by
+    intro j hmj
+    induction j, hmj using Nat.le_induction with
+    | base =>
+      intro _ lj hlj
+      rw [atFirst] at hlj
+      cases hlj
+      exact subset_rfl
+    | succ j hmj ih =>
+      intro hjn lj hlj
+      obtain ⟨lk, hlk⟩ := Option.ne_none_iff_exists'.mp
+        (nodes_ne_none_between x (q := q) hmj (Nat.le_of_succ_le hjn) (by simp [atFirst])
+          (by simp [atLast]))
+      exact (ih (Nat.le_of_succ_le hjn) lk hlk).trans (view_subset_succ x hlk hlj)
+  exact grows n le le_rfl l' atLast
+
+/-- Between two consecutive steps at which a node's state is known, it is kept or moved.
+
+The move reads the node's own record of its view before the step. -/
+theorem state_eq_or_moves_of_view
+    (x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start))
+    {i : ℕ} {q : ν} {l l' : Framework.RealStsMulticastMultisetLog.Local ν μ (RstsState σ μ)}
+    (before : (x.cfg i).nodes q = some l) (after : (x.cfg (i + 1)).nodes q = some l') :
+    l'.st.state = l.st.state ∨ ∃ time, P.Moves q time l.st.view l.st.state l'.st.state := by
+  rcases step_local (x.step i) after with h | ⟨na, l₀, t, res, -, hl, -, hres, hst, -⟩ |
+      ⟨na, k, l₀, t, res, -, hl, -, -, hst, -⟩ | ⟨keep, t, -, -, hl, -⟩ |
+      ⟨keep, l₀, t, -, -, hl, hst, -⟩
+  · rw [before] at h
+    cases h
+    exact .inl rfl
+  · rw [before] at hl
+    cases hl
+    rw [hst]
+    cases e : na.event with
+    | tick =>
+      rw [e] at hres
+      rcases hres with rfl | ⟨s', moved, rfl⟩ | ⟨m, -, rfl⟩
+      · exact .inl rfl
+      · exact .inr ⟨t, moved⟩
+      · exact .inl rfl
+    | recv m =>
+      rw [e] at hres
+      subst hres
+      exact .inl rfl
+    | custom ev => exact ev.elim
+  · rw [before] at hl
+    cases hl
+    rw [hst]
+    exact .inl rfl
+  · rw [before] at hl
+    cases hl
+  · rw [before] at hl
+    cases hl
+    rw [hst]
+    cases keep
+    · exact .inl (by rw [disk_eq_st_of_nodes x i q l before]; rfl)
+    · exact .inl rfl
+
+/-- A property of a known store that its validator's start lacks was brought about by a move.
+
+The move is at an earlier step, between two steps at which the state is known.
+
+It reads the node's own record of its view, and the state before it lacks the property. -/
+theorem start_or_exists_moves (x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start))
+    {n : ℕ} {q : ν} {l : Framework.RealStsMulticastMultisetLog.Local ν μ (RstsState σ μ)}
+    (isKnown : (x.cfg n).nodes q = some l) {R : σ → Prop} (holds : R l.st.state) :
+    R (start q) ∨ ∃ i < n, ∃ lᵢ lᵢ' : Framework.RealStsMulticastMultisetLog.Local ν μ
+        (RstsState σ μ), (x.cfg i).nodes q = some lᵢ ∧ (x.cfg (i + 1)).nodes q = some lᵢ' ∧
+      ¬ R lᵢ.st.state ∧ R lᵢ'.st.state ∧
+      ∃ time, P.Moves q time lᵢ.st.view lᵢ.st.state lᵢ'.st.state := by
+  obtain ⟨m, hm, l₀, h₀, first⟩ := exists_start_of_nodes x n q l isKnown
+  have key : ∀ j, m ≤ j → j ≤ n → ∀ lj, (x.cfg j).nodes q = some lj → R lj.st.state →
+      R (start q) ∨ ∃ i < j, ∃ lᵢ lᵢ' : Framework.RealStsMulticastMultisetLog.Local ν μ
+          (RstsState σ μ), (x.cfg i).nodes q = some lᵢ ∧ (x.cfg (i + 1)).nodes q = some lᵢ' ∧
+        ¬ R lᵢ.st.state ∧ R lᵢ'.st.state ∧
+        ∃ time, P.Moves q time lᵢ.st.view lᵢ.st.state lᵢ'.st.state := by
+    intro j hmj
+    induction j, hmj using Nat.le_induction with
+    | base =>
+      intro _ lj hlj hR
+      rw [h₀] at hlj
+      cases hlj
+      exact .inl (first ▸ hR)
+    | succ j hmj ih =>
+      intro hjn lj hlj hR
+      obtain ⟨lk, hlk⟩ := Option.ne_none_iff_exists'.mp
+        (nodes_ne_none_between x (q := q) hmj (Nat.le_of_succ_le hjn) (by simp [h₀])
+          (by simp [isKnown]))
+      by_cases hk : R lk.st.state
+      · rcases ih (Nat.le_of_succ_le hjn) lk hlk hk with h | ⟨i, hi, rest⟩
+        · exact .inl h
+        · exact .inr ⟨i, Nat.lt_succ_of_lt hi, rest⟩
+      · rcases state_eq_or_moves_of_view x hlk hlj with same | moved
+        · exact absurd (same ▸ hR) hk
+        · exact .inr ⟨j, Nat.lt_succ_self j, lk, lj, hlk, hlj, hk, hR, moved⟩
+  exact key n hm le_rfl l isKnown holds
+
+/-- Directly on the framework's runs, with no condition: an invariant of states and records.
+
+A property of a state and a record of a view holds of each known node's memory and disk.
+
+The start with an empty record has it, and every move keeps it. A larger record keeps it. -/
+theorem state_view_invariant {I : ν → σ → Set μ → Prop} (hstart : ∀ v, I v (start v) ∅)
+    (moves : ∀ v time view s s', I v s view → P.Moves v time view s s' → I v s' view)
+    (grows : ∀ v s view m, I v s view → I v s (insert m view))
+    (x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start)) :
+    ∀ i q l, (x.cfg i).nodes q = some l →
+      I q l.st.state l.st.view ∧ I q l.disk.state l.disk.view :=
+  state_invariant_of (Pr := P.toRsts start) (I := fun q s => I q s.state s.view)
+    (fun _ p => ⟨hstart p, hstart p⟩)
+    (fun p t s e res hs hres => by
+      cases e with
+      | tick =>
+        rcases hres with rfl | ⟨s', hm, rfl⟩ | ⟨m, -, rfl⟩
+        · exact ⟨hs, hs, by simp⟩
+        · exact ⟨moves p t s.view s.state s' hs hm, moves p t s.view s.state s' hs hm, by simp⟩
+        · exact ⟨grows p s.state s.view m hs, grows p s.state s.view m hs, by simp⟩
+      | recv m =>
+        subst hres
+        exact ⟨grows p s.state s.view _ hs, grows p s.state s.view _ hs, by simp⟩
+      | custom ev => exact ev.elim)
+    (fun _ _ _ _ hs => hs) x
+
 /-! ### A result that uses both: it holds under the map's conditions -/
 
 /-- Under the map's conditions, a known node's state has an invariant property of the protocol.
