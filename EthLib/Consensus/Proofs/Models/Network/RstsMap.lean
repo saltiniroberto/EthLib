@@ -869,6 +869,272 @@ theorem keeps_of_nodes {I : ν → σ → Prop}
   · simp only [hn, h, ite_false] at hq
     exact hc q l hq
 
+section AnyProtocol
+
+variable {τ Ev : Type}
+
+omit [DecidableEq ν] [DecidableEq μ] in
+theorem getElem_eq_nodes (c : Framework.RealStsMulticastMultisetLog.Config ν μ τ) (p : ν) :
+    c[p] = c.nodes p :=
+  rfl
+
+omit [DecidableEq μ] in
+/-- The disk writes of a reaction of one validator leave the local state of every other one. -/
+theorem applyEffects_nodes_of_ne {p q : ν} (ne : p ≠ q)
+    (effs : List (Framework.RealStsMulticastMultisetLog.NodeEffect ν μ τ))
+    (c : Framework.RealStsMulticastMultisetLog.Config ν μ τ) :
+    (Framework.RealStsMulticastMultisetLog.applyEffects p effs c).nodes q = c.nodes q := by
+  induction effs generalizing c with
+  | nil => rfl
+  | cons ef effs ih =>
+    show (Framework.RealStsMulticastMultisetLog.applyEffects p effs
+      (Framework.RealStsMulticastMultisetLog.applyEffect p ef c)).nodes q = c.nodes q
+    rw [ih]
+    cases ef with
+    | send a => rfl
+    | write d =>
+      simp [Framework.RealStsMulticastMultisetLog.applyEffect,
+        Framework.RealStsMulticastMultisetLog.Config.setNode, getElem_eq_nodes, ne]
+
+omit [DecidableEq μ] in
+/-- After the disk writes of a reaction of a validator, its memory is as it was.
+
+Its disk is as it was, or the state of one of the writes. -/
+theorem applyEffects_nodes_self (p : ν)
+    (effs : List (Framework.RealStsMulticastMultisetLog.NodeEffect ν μ τ))
+    (c : Framework.RealStsMulticastMultisetLog.Config ν μ τ)
+    {l₁ : Framework.RealStsMulticastMultisetLog.Local ν μ τ}
+    (h : (Framework.RealStsMulticastMultisetLog.applyEffects p effs c).nodes p = some l₁) :
+    ∃ l, c.nodes p = some l ∧ l₁.st = l.st ∧
+      (l₁.disk = l.disk ∨ ∃ d, .write d ∈ effs ∧ l₁.disk = d) := by
+  induction effs generalizing c with
+  | nil => exact ⟨l₁, h, rfl, .inl rfl⟩
+  | cons ef effs ih =>
+    obtain ⟨l, hl, hst, hdisk⟩ := ih (Framework.RealStsMulticastMultisetLog.applyEffect p ef c) h
+    cases ef with
+    | send a =>
+      exact ⟨l, hl, hst,
+        hdisk.imp_right fun ⟨d, hd, e⟩ => ⟨d, List.mem_cons_of_mem _ hd, e⟩⟩
+    | write d =>
+      have hl : (c.nodes p).map (fun l => { l with disk := d }) = some l := by
+        simpa [Framework.RealStsMulticastMultisetLog.applyEffect,
+          Framework.RealStsMulticastMultisetLog.Config.setNode, getElem_eq_nodes] using hl
+      obtain ⟨l₀, hl₀, rfl⟩ := Option.map_eq_some_iff.mp hl
+      refine ⟨l₀, hl₀, hst, .inr ?_⟩
+      rcases hdisk with e | ⟨d', hd', e⟩
+      · exact ⟨d, List.mem_cons_self .., e⟩
+      · exact ⟨d', List.mem_cons_of_mem _ hd', e⟩
+
+omit [DecidableEq μ] in
+/-- After a completed reaction of a validator, its memory is the reaction's new state.
+
+Its disk is the persistent part of that state.
+
+The local state of every other validator is as it was. -/
+theorem applyNodeStepResult_nodes
+    {Pr : Framework.RealStsMulticastMultisetLog.Protocol ν μ τ Ev} {p q : ν}
+    {res : Framework.RealStsMulticastMultisetLog.NodeStepResult ν τ μ}
+    {c : Framework.RealStsMulticastMultisetLog.Config ν μ τ}
+    {l' : Framework.RealStsMulticastMultisetLog.Local ν μ τ}
+    (h : (Framework.RealStsMulticastMultisetLog.applyNodeStepResult Pr p res c).nodes q = some l') :
+    p = q ∧ l'.st = res.state ∧ l'.disk = Pr.persist res.state ∨ p ≠ q ∧ c.nodes q = some l' := by
+  by_cases e : p = q
+  · subst e
+    have h : ((Framework.RealStsMulticastMultisetLog.applyEffects p res.effects c).nodes p).map
+        (fun l => { l with st := res.state, disk := Pr.persist res.state }) = some l' := by
+      simpa [Framework.RealStsMulticastMultisetLog.applyNodeStepResult,
+        Framework.RealStsMulticastMultisetLog.Config.setNode, getElem_eq_nodes] using h
+    obtain ⟨l₁, -, rfl⟩ := Option.map_eq_some_iff.mp h
+    exact .inl ⟨rfl, rfl, rfl⟩
+  · have h : (Framework.RealStsMulticastMultisetLog.applyEffects p res.effects c).nodes q =
+        some l' := by
+      simpa [Framework.RealStsMulticastMultisetLog.applyNodeStepResult,
+        Framework.RealStsMulticastMultisetLog.Config.setNode, getElem_eq_nodes, e] using h
+    exact .inr ⟨e, by rwa [applyEffects_nodes_of_ne e] at h⟩
+
+omit [DecidableEq μ] in
+/-- After a reaction of a validator that a crash interrupts, its memory is as it was.
+
+Its disk is as it was, or the state of one of the reaction's writes.
+
+Every other validator's local state is as it was. -/
+theorem applyCrashDuring_nodes {p q : ν}
+    {res : Framework.RealStsMulticastMultisetLog.NodeStepResult ν τ μ} {k : ℕ}
+    {c : Framework.RealStsMulticastMultisetLog.Config ν μ τ}
+    {l' : Framework.RealStsMulticastMultisetLog.Local ν μ τ}
+    (h : (Framework.RealStsMulticastMultisetLog.applyCrashDuring p res k c).nodes q = some l') :
+    p = q ∧ (∃ l, c.nodes q = some l ∧ l'.st = l.st ∧
+      (l'.disk = l.disk ∨ ∃ d, .write d ∈ res.effects ∧ l'.disk = d)) ∨
+      p ≠ q ∧ c.nodes q = some l' := by
+  have h : (Framework.RealStsMulticastMultisetLog.applyEffects p (res.effects.take k) c).nodes q =
+      some l' := h
+  by_cases e : p = q
+  · subst e
+    obtain ⟨l, hl, hst, hdisk⟩ := applyEffects_nodes_self p _ c h
+    exact .inl ⟨rfl, l, hl, hst,
+      hdisk.imp_right fun ⟨d, hd, e⟩ => ⟨d, List.mem_of_mem_take hd, e⟩⟩
+  · exact .inr ⟨e, by rwa [applyEffects_nodes_of_ne e] at h⟩
+
+/-- What one step of a run does to the local state of a validator, for any protocol.
+
+The state is as it was, or a completed reaction of the validator set it.
+
+Or a crash during a reaction of the validator, a coming online, or a restart set it. -/
+theorem step_local {Pr : Framework.RealStsMulticastMultisetLog.Protocol ν μ τ Ev}
+    {a : Framework.RealStsMulticastMultisetLog.Action ν μ Ev}
+    {c c' : Framework.RealStsMulticastMultisetLog.Config ν μ τ}
+    (hstep : Framework.RealStsMulticastMultisetLog.Step Pr a c c') {q : ν}
+    {l' : Framework.RealStsMulticastMultisetLog.Local ν μ τ} (hq : c'.nodes q = some l') :
+    c.nodes q = some l' ∨
+    -- A completed reaction of the validator, to a tick, a delivery or an event of its own.
+    (∃ (na : Framework.RealStsMulticastMultisetLog.NodeAction ν μ Ev)
+      (l : Framework.RealStsMulticastMultisetLog.Local ν μ τ) (t : ℕ)
+      (res : Framework.RealStsMulticastMultisetLog.NodeStepResult ν τ μ),
+      (a = .tick q ∧ na = .tick ∨ (∃ e, a = .deliver q e ∧ na = .deliver e) ∨
+        ∃ ev, a = .custom q ev ∧ na = .custom ev) ∧
+      c.nodes q = some l ∧ c.clock q = some t ∧ Pr.step q t l.st na.event res ∧
+      l'.st = res.state ∧ l'.disk = Pr.persist res.state) ∨
+    -- A crash during a reaction of the validator.
+    (∃ (na : Framework.RealStsMulticastMultisetLog.NodeAction ν μ Ev) (k : ℕ)
+      (l : Framework.RealStsMulticastMultisetLog.Local ν μ τ) (t : ℕ)
+      (res : Framework.RealStsMulticastMultisetLog.NodeStepResult ν τ μ),
+      a = .crashDuring q na k ∧ c.nodes q = some l ∧ c.clock q = some t ∧
+      Pr.step q t l.st na.event res ∧ l'.st = l.st ∧
+      (l'.disk = l.disk ∨ ∃ d, .write d ∈ res.effects ∧ l'.disk = d)) ∨
+    -- The validator comes online.
+    (∃ keep t, a = .restart q keep ∧ c.clock q = some t ∧ c.nodes q = none ∧
+      l' = Pr.initialLocal q t) ∨
+    -- A restart of the validator, from its memory or from its disk.
+    (∃ (keep : Bool) (l : Framework.RealStsMulticastMultisetLog.Local ν μ τ) (t : ℕ),
+      a = .restart q keep ∧ c.clock q = some t ∧ c.nodes q = some l ∧
+      l'.st = Pr.restart t keep (if keep then l.st else l.disk) ∧ l'.disk = l.disk) := by
+  obtain ⟨-, heff⟩ := hstep
+  cases a with
+  | setClock p t => exact .inl (by rw [← hq, heff]; rfl)
+  | tick p =>
+    obtain ⟨l, t, res, hl, ht, hres, rfl⟩ := heff
+    rcases applyNodeStepResult_nodes hq with ⟨rfl, hst, hdisk⟩ | ⟨-, h⟩
+    · exact .inr (.inl ⟨.tick, l, t, res, .inl ⟨rfl, rfl⟩, hl, ht, hres, hst, hdisk⟩)
+    · exact .inl h
+  | deliver p e =>
+    rcases heff with ⟨-, rfl⟩ | ⟨-, l, t, res, hl, ht, hres, rfl⟩
+    · exact .inl hq
+    · rcases applyNodeStepResult_nodes hq with ⟨rfl, hst, hdisk⟩ | ⟨-, h⟩
+      · exact .inr (.inl ⟨.deliver e, l, t, res, .inr (.inl ⟨e, rfl, rfl⟩), hl, ht, hres, hst,
+          hdisk⟩)
+      · exact .inl h
+  | corrupt p =>
+    subst heff
+    by_cases h : p = q
+    · subst h
+      simp [Framework.RealStsMulticastMultisetLog.Config.setNode] at hq
+    · have hq : (if p = q then none else c.nodes q) = some l' := hq
+      simp only [h, ↓reduceIte] at hq
+      exact .inl hq
+  | crash p =>
+    subst heff
+    exact .inl hq
+  | crashDuring p na k =>
+    obtain ⟨l, t, res, hl, ht, hres, rfl⟩ := heff
+    have hl : c.nodes p = some l := by cases na <;> exact hl
+    have ht : c.clock p = some t := by cases na <;> exact ht
+    rcases applyCrashDuring_nodes hq with ⟨rfl, l₀, hl₀, hst, hdisk⟩ | ⟨-, h⟩
+    · have hl₀ : c.nodes p = some l₀ := by cases na <;> exact hl₀
+      rw [hl] at hl₀
+      cases hl₀
+      exact .inr (.inr (.inl ⟨na, k, l, t, res, rfl, hl, ht, hres, hst, hdisk⟩))
+    · have h : c.nodes q = some l' := by cases na <;> exact h
+      exact .inl h
+  | restart p keep =>
+    obtain ⟨t, ht, rfl⟩ := heff
+    by_cases h : p = q
+    · subst h
+      cases hl : c.nodes p with
+      | none =>
+        have hq : some (Pr.initialLocal p t) = some l' := by
+          simpa [Framework.RealStsMulticastMultisetLog.Config.setNode, getElem_eq_nodes, hl]
+            using hq
+        cases hq
+        exact .inr (.inr (.inr (.inl ⟨keep, t, rfl, ht, rfl, rfl⟩)))
+      | some l =>
+        have hq : some ({ l with st := Pr.restart t keep (if keep then l.st else l.disk) } :
+            Framework.RealStsMulticastMultisetLog.Local ν μ τ) = some l' := by
+          simpa [Framework.RealStsMulticastMultisetLog.Config.setNode, getElem_eq_nodes, hl]
+            using hq
+        cases hq
+        exact .inr (.inr (.inr (.inr ⟨keep, l, t, rfl, ht, rfl, rfl, rfl⟩)))
+    · have hq : (if p = q then _ else c.nodes q) = some l' := hq
+      simp only [h, ↓reduceIte] at hq
+      exact .inl hq
+  | custom p ev =>
+    obtain ⟨l, t, res, hl, ht, hres, rfl⟩ := heff
+    rcases applyNodeStepResult_nodes hq with ⟨rfl, hst, hdisk⟩ | ⟨-, h⟩
+    · exact .inr (.inl ⟨.custom ev, l, t, res, .inr (.inr ⟨ev, rfl, rfl⟩), hl, ht, hres, hst,
+        hdisk⟩)
+    · exact .inl h
+  | adversarial p m recipients =>
+    subst heff
+    exact .inl hq
+
+/-- One step of a run keeps a property of the states of each validator, for any protocol.
+
+The property holds of each known validator's memory and disk before the step, and of the start.
+
+Every reaction, with its writes, and every restart keep it. -/
+theorem step_keeps_of {Pr : Framework.RealStsMulticastMultisetLog.Protocol ν μ τ Ev}
+    {I : ν → τ → Prop} (init : ∀ t p, I p (Pr.init t p) ∧ I p (Pr.persist (Pr.init t p)))
+    (step : ∀ p t s e res, I p s → Pr.step p t s e res →
+      I p res.state ∧ I p (Pr.persist res.state) ∧ ∀ d, .write d ∈ res.effects → I p d)
+    (restart : ∀ p t keep s, I p s → I p (Pr.restart t keep s))
+    {a : Framework.RealStsMulticastMultisetLog.Action ν μ Ev}
+    {c c' : Framework.RealStsMulticastMultisetLog.Config ν μ τ}
+    (hstep : Framework.RealStsMulticastMultisetLog.Step Pr a c c')
+    (hc : ∀ q l, c.nodes q = some l → I q l.st ∧ I q l.disk) :
+    ∀ q l, c'.nodes q = some l → I q l.st ∧ I q l.disk := by
+  intro q l' hq
+  rcases step_local hstep hq with h | ⟨na, l, t, res, -, hl, -, hres, hst, hdisk⟩ |
+      ⟨na, k, l, t, res, -, hl, -, hres, hst, hdisk⟩ | ⟨keep, t, -, -, -, rfl⟩ |
+      ⟨keep, l, t, -, -, hl, hst, hdisk⟩
+  · exact hc q l' h
+  · obtain ⟨hmem, hpersist, -⟩ := step q t l.st _ res (hc q l hl).1 hres
+    rw [hst, hdisk]
+    exact ⟨hmem, hpersist⟩
+  · obtain ⟨-, -, hwrite⟩ := step q t l.st _ res (hc q l hl).1 hres
+    rw [hst]
+    refine ⟨(hc q l hl).1, ?_⟩
+    rcases hdisk with e | ⟨d, hd, e⟩
+    · rw [e]
+      exact (hc q l hl).2
+    · rw [e]
+      exact hwrite d hd
+  · exact init t q
+  · rw [hst, hdisk]
+    refine ⟨restart q t keep _ ?_, (hc q l hl).2⟩
+    cases keep
+    · exact (hc q l hl).2
+    · exact (hc q l hl).1
+
+/-- Directly on the framework's runs, for any protocol: an invariant of each validator's states.
+
+The start, every reaction with its writes, and every restart keep a property of states.
+
+It then holds of every known validator's memory and disk, in every configuration of every run. -/
+theorem state_invariant_of {Pr : Framework.RealStsMulticastMultisetLog.Protocol ν μ τ Ev}
+    {I : ν → τ → Prop} (init : ∀ t p, I p (Pr.init t p) ∧ I p (Pr.persist (Pr.init t p)))
+    (step : ∀ p t s e res, I p s → Pr.step p t s e res →
+      I p res.state ∧ I p (Pr.persist res.state) ∧ ∀ d, .write d ∈ res.effects → I p d)
+    (restart : ∀ p t keep s, I p s → I p (Pr.restart t keep s))
+    (x : Framework.RealStsMulticastMultisetLog.Exec Pr) :
+    ∀ i q l, (x.cfg i).nodes q = some l → I q l.st ∧ I q l.disk
+  | 0 => by
+    intro q l hq
+    have := x.init.1 q
+    rw [show (x.cfg 0)[q] = (x.cfg 0).nodes q from rfl, hq] at this
+    cases this
+  | i + 1 => step_keeps_of init step restart (x.step i) (state_invariant_of init step restart x i)
+
+end AnyProtocol
+
 /-- One step of any kind keeps a property of states that the start has and every move keeps.
 
 The property holds of each known node's memory and of its disk. -/
@@ -878,115 +1144,20 @@ theorem step_keeps {I : ν → σ → Prop} (hstart : ∀ v, I v (start v))
     {c c' : Framework.RealStsMulticastMultisetLog.Config ν μ (RstsState σ μ)}
     (hstep : Framework.RealStsMulticastMultisetLog.Step (P.toRsts start) a c c')
     (hc : ∀ q l, c.nodes q = some l → I q l.st.state ∧ I q l.disk.state) :
-    ∀ q l, c'.nodes q = some l → I q l.st.state ∧ I q l.disk.state := by
-  obtain ⟨hen, heff⟩ := hstep
-  cases a with
-  | setClock p t =>
-    have hc' : c' = Framework.RealStsMulticastMultisetLog.setClock p t c := heff
-    subst hc'
-    exact hc
-  | tick p =>
-    obtain ⟨l, t, res, hl, ht, hres, hc'⟩ := heff
-    have hl : c.nodes p = some l := hl
-    have hc' : c' = Framework.RealStsMulticastMultisetLog.applyNodeStepResult (P.toRsts start) p res
-        c := hc'
-    rcases hres with h | ⟨s', hm, h⟩ | ⟨m, hsnd, h⟩
-    · subst h
-      rw [applyNodeStepResult_nil _ _ _ _ l hl] at hc'
-      exact keeps_of_nodes p l.st (by rw [hc']; rfl) (hc p l hl).1 hc
-    · subst h
-      rw [applyNodeStepResult_nil _ _ _ _ l hl] at hc'
-      exact keeps_of_nodes p ⟨s', l.st.view⟩ (by rw [hc']; rfl)
-        (moves p t l.st.view l.st.state s' (hc p l hl).1 hm) hc
-    · subst h
-      rw [applyNodeStepResult_send _ _ _ _ _ l hl] at hc'
-      exact keeps_of_nodes p ⟨l.st.state, insert m l.st.view⟩ (by rw [hc']; rfl) (hc p l hl).1 hc
-  | deliver p e =>
-    rcases heff with ⟨-, hc'⟩ | ⟨-, l, t, res, hl, ht, hres, hc'⟩
-    · subst hc'
-      exact hc
-    · have hl : c.nodes p = some l := hl
-      have hres : res = ⟨⟨l.st.state, insert e.msg l.st.view⟩, []⟩ := hres
-      have hc' : c' = Framework.RealStsMulticastMultisetLog.applyNodeStepResult (P.toRsts start) p
-          res (Framework.RealStsMulticastMultisetLog.receive p e.toSignedMsg c) := hc'
-      subst hres
-      rw [applyNodeStepResult_nil _ _ _
-          (Framework.RealStsMulticastMultisetLog.receive p e.toSignedMsg c) l hl] at hc'
-      exact keeps_of_nodes p ⟨l.st.state, insert e.msg l.st.view⟩ (by rw [hc']; rfl) (hc p l hl).1
-          hc
-  | corrupt p =>
-    have hc' : c' = { c.setNode p none with
-        adv := insert p c.adv
-        clock := fun q => if p = q then none else c.clock q } := heff
-    intro q l hq
-    rw [hc'] at hq
-    by_cases h : p = q
-    · subst h
-      simp [Framework.RealStsMulticastMultisetLog.Config.setNode] at hq
-    · have hq : (if p = q then none else c.nodes q) = some l := hq
-      simp only [h, ↓reduceIte] at hq
-      exact hc q l hq
-  | crash p =>
-    have hc' : c' = { c with crashed := insert p c.crashed } := heff
-    subst hc'
-    exact hc
-  | crashDuring p na k =>
-    obtain ⟨l, t, res, hl, ht, hres, hc'⟩ := heff
-    have hn : c'.nodes = c.nodes := by
-      cases na with
+    ∀ q l, c'.nodes q = some l → I q l.st.state ∧ I q l.disk.state :=
+  step_keeps_of (I := fun q s => I q s.state) (fun _ p => ⟨hstart p, hstart p⟩)
+    (fun p t s e res hs hres => by
+      cases e with
       | tick =>
-        have hc' : c' = Framework.RealStsMulticastMultisetLog.applyCrashDuring p res k c := hc'
-        rcases hres with h | ⟨s', hm, h⟩ | ⟨m, hsnd, h⟩
-        · rw [hc', h, applyCrashDuring_nodes_nil]
-        · rw [hc', h, applyCrashDuring_nodes_nil]
-        · rw [hc', h, applyCrashDuring_nodes_send]
-      | deliver e =>
-        have hc' : c' = Framework.RealStsMulticastMultisetLog.applyCrashDuring p res k
-            (Framework.RealStsMulticastMultisetLog.receive p e.toSignedMsg c) := hc'
-        have hres : res = ⟨⟨l.st.state, insert e.msg l.st.view⟩, []⟩ := hres
-        rw [hc', hres, applyCrashDuring_nodes_nil]
-        rfl
-      | custom ev => exact ev.elim
-    intro q l' hq
-    rw [hn] at hq
-    exact hc q l' hq
-  | restart p keep =>
-    obtain ⟨t, ht, hc'⟩ := heff
-    intro q l' hq
-    rw [hc'] at hq
-    by_cases h : p = q
-    · subst h
-      cases hl : c.nodes p with
-      | some l =>
-        have hq : some
-            ({ l with st := if keep then l.st else
-            l.disk } : Framework.RealStsMulticastMultisetLog.Local ν μ (RstsState σ μ)) =
-            some l' := by
-          simpa [Framework.RealStsMulticastMultisetLog.Config.setNode, getElem_config_eq_nodes, hl,
-              Protocol.toRsts] using hq
-        cases hq
-        cases keep
-        · exact ⟨(hc p l hl).2, (hc p l hl).2⟩
-        · exact ⟨(hc p l hl).1, (hc p l hl).2⟩
-      | none =>
-        have hq : some
-            (⟨⟨start p, ∅⟩, ⟨start p, ∅⟩⟩ : Framework.RealStsMulticastMultisetLog.Local ν μ
-            (RstsState σ μ)) = some l' := by
-          simpa [Framework.RealStsMulticastMultisetLog.Config.setNode, getElem_config_eq_nodes, hl,
-              Protocol.toRsts, Framework.RealStsMulticastMultisetLog.Protocol.initialLocal] using hq
-        cases hq
-        exact ⟨hstart p, hstart p⟩
-    · have hq : (if p = q then _ else c.nodes q) = some l' := hq
-      simp only [h, ↓reduceIte] at hq
-      exact hc q l' hq
-  | custom p ev => exact ev.elim
-  | adversarial p m recipients =>
-    have hc' : c' = { c with
-        sent := ({ sender := p, msg := m, recipients :=
-            recipients } : Framework.RealStsMulticastMultisetLog.Envelope ν μ) ::ₘ c.sent } :=
-      heff
-    subst hc'
-    exact hc
+        rcases hres with rfl | ⟨s', hm, rfl⟩ | ⟨m, -, rfl⟩
+        · exact ⟨hs, hs, by simp⟩
+        · exact ⟨moves p t s.view s.state s' hs hm, moves p t s.view s.state s' hs hm, by simp⟩
+        · exact ⟨hs, hs, by simp⟩
+      | recv m =>
+        subst hres
+        exact ⟨hs, hs, by simp⟩
+      | custom ev => exact ev.elim)
+    (fun _ _ _ _ hs => hs) hstep hc
 
 /-- Directly on the framework's runs, with no condition: an invariant of the protocol's states.
 
