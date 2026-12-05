@@ -2285,4 +2285,59 @@ theorem le_clock_of_comesOnlineAt
     t ≤ t' :=
   x.clock_le_of_le online.2.2 clock le
 
+/-! ### Delivery, directly on the framework's runs
+
+A delivery to an honest validator is read in its own record of its view.
+
+The readings of acting and of clocks that it needs are read under one shared clock.
+-/
+
+open Framework.RealStsMulticastMultisetLog in
+/-- With no crash during a reaction, a validator acts at a step exactly when it ticks there.
+
+The node has no protocol events, and no reaction is cut short. -/
+theorem actingStep_iff_tickStep (x : Exec (P.toRsts start))
+    (noCut : NoCrashDuring x.toObservedRun) (k : ℕ) (p : ν) :
+    ActingStep x.toObservedRun k p ↔ TickStep x.toObservedRun k p := by
+  unfold ActingStep TickStep
+  constructor
+  · rintro (h | ⟨ev, _⟩ | ⟨n, h⟩ | ⟨ev, _, _⟩)
+    · exact h
+    · exact ev.elim
+    · exact absurd h (noCut k p _ n)
+    · exact ev.elim
+  · intro h
+    exact .inl h
+
+open Framework.RealStsMulticastMultisetLog in
+/-- With one shared clock, a clock reading is at most the real time of the configuration.
+
+The clock was set at the real time of its reading, and real time only grows along a run. -/
+theorem clock_le_stamp (x : Exec (P.toRsts start)) (hclock : ClockAtTime x.toObservedRun)
+    {i : ℕ} {p : ν} {t : ℕ} (hp : (x.cfg i).clock p = some t) : (t : ℝ) ≤ x.stamp i := by
+  obtain ⟨s, hs, hl⟩ := exists_setClock_of_clock x p t i hp
+  have h1 : (t : ℝ) - 0 ≤ x.stamp (s + 1) := (hclock s p t hl).1
+  have h3 : x.stamp (s + 1) ≤ x.stamp i := x.stamp_mono hs
+  linarith
+
+open Framework.RealStsMulticastMultisetLog in
+/-- A delivery to a validator that is not corrupted puts the message in its own record of its view.
+
+The record is read after the step. -/
+theorem mem_record_of_deliver (x : Exec (P.toRsts start)) {j : ℕ} {u : ν} {e : Envelope ν μ}
+    (hd : x.lbl j = .deliver u e) (honest : u ∉ (x.cfg j).adv)
+    {l' : Local ν μ (RstsState σ μ)} (after : (x.cfg (j + 1)).nodes u = some l') :
+    e.msg ∈ l'.st.view := by
+  have hstep := x.step j
+  rw [hd] at hstep
+  rcases hstep.2 with ⟨hadv, -⟩ | ⟨-, l, t, res, hl, -, hres, hc⟩
+  · exact absurd hadv honest
+  · change (P.toRsts start).step u t l.st (.recv e.toSignedMsg) res at hres
+    change res = ⟨⟨l.st.state, insert e.toSignedMsg.msg l.st.view⟩, []⟩ at hres
+    rw [← getElem_config_eq_nodes, hc, applyNodeStepResult_getElem_self_of_some _ _ _ _ hl]
+      at after
+    cases after
+    subst hres
+    exact Set.mem_insert _ _
+
 end EthLib.Consensus.Models.Network
