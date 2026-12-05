@@ -161,6 +161,7 @@ public import EthLib.Consensus.Proofs.ForkChoice.RstsDuties
 public import EthLib.Consensus.Proofs.ForkChoice.RstsNodes
 public import EthLib.Consensus.Proofs.ForkChoice.RstsPremises
 public import EthLib.Consensus.Proofs.ForkChoice.RstsResults
+public import EthLib.Consensus.Proofs.ForkChoice.RstsWitness
 public import EthLib.Consensus.Proofs.ForkChoice.SharedAncestry
 public import EthLib.Consensus.Proofs.ForkChoice.SiblingCap
 public import EthLib.Consensus.Proofs.ForkChoice.StaticValidators
