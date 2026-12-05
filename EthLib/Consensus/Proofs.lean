@@ -158,6 +158,7 @@ public import EthLib.Consensus.Proofs.ForkChoice.ProposerHead
 public import EthLib.Consensus.Proofs.ForkChoice.Reachable
 public import EthLib.Consensus.Proofs.ForkChoice.RealizedJustification
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectStore
+public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectViews
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDuties
 public import EthLib.Consensus.Proofs.ForkChoice.RstsNodes
 public import EthLib.Consensus.Proofs.ForkChoice.RstsPremises
