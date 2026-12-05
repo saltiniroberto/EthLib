@@ -160,6 +160,7 @@ public import EthLib.Consensus.Proofs.ForkChoice.RealizedJustification
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectClock
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectDuties
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectHistorical
+public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectSigned
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectStore
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectTime
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectViews
