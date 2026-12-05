@@ -52,6 +52,7 @@ refinement = [
   "EthLib.Consensus.Proofs.ForkChoice.RstsDirectClock",
   # The time of honest validators, read on their own clocks, directly on runs of the rsts framework.
   "EthLib.Consensus.Proofs.ForkChoice.RstsDirectTime",
+  "EthLib.Consensus.Proofs.ForkChoice.RstsDirectDuties",
   # The justification and finality of the state transition against Casper FFG and the stake.
   "EthLib.Consensus.Proofs.Transition.FfgFinality",
   "EthLib.Consensus.Proofs.Transition.FfgFinalityChain",
