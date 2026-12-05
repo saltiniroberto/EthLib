@@ -1,0 +1,1114 @@
+module
+
+public import EthLib.Consensus.Proofs.Models.Network.Rsts
+public import RealStsMulticastMultisetLog.Spec.Conditions
+public import RealStsMulticastMultisetLog.Analysis.Lemmas
+
+/-!
+# The map from runs of the rsts framework to executions of the network model
+
+A run of a protocol of the network model in the framework is an execution, under four conditions.
+
+Each step of the run is one event of the execution, and the worlds are read off the configurations.
+
+The map relates two models, and says nothing about the specification.
+-/
+
+@[expose] public section
+
+namespace EthLib.Consensus.Models.Network
+
+variable {ν μ σ κ : Type} [DecidableEq ν] [DecidableEq μ]
+
+/-- The messages on the wire. -/
+def sentOf (c : Framework.RealStsMulticastMultisetLog.Config ν μ (RstsState σ μ)) : Set μ :=
+    {m | ∃ e ∈ c.sent, e.msg = m}
+
+/-- The view of `v` in the network model: what was delivered to `v`, and what `v` sent. -/
+def viewOf (c : Framework.RealStsMulticastMultisetLog.Config ν μ (RstsState σ μ)) (v : ν) : Set μ :=
+  {m | (∃ sm ∈ c.view v, sm.msg = m) ∨ ∃ e ∈ c.sent, e.sender = v ∧ e.msg = m}
+
+/-- The state of `v` in the network model: its state when it is known, its start state otherwise. -/
+def stateOf (start : ν → σ) (c : Framework.RealStsMulticastMultisetLog.Config ν μ (RstsState σ μ))
+    (v : ν) : σ :=
+  match c.nodes v with
+  | some l => l.st.state
+  | none => start v
+
+/-- The world of the network model read off a configuration, at the time `T`. -/
+def worldOfConfig (start : ν → σ) (T : ℕ)
+    (c : Framework.RealStsMulticastMultisetLog.Config ν μ (RstsState σ μ)) : World ν μ σ :=
+  ⟨T, sentOf c, viewOf c, stateOf start c⟩
+
+/-- The time after an action: a clock change moves it to the greater reading. -/
+def nextTime (T : ℕ) : Framework.RealStsMulticastMultisetLog.Action ν μ Empty → ℕ
+  | .setClock _ t => max T t
+  | _ => T
+
+/-- What holds of every configuration of a run under the map's conditions. -/
+structure Inv (start : ν → σ) (J : Set ν)
+    (c : Framework.RealStsMulticastMultisetLog.Config ν μ (RstsState σ μ)) : Prop where
+  adv : ∀ p, p ∈ c.adv ↔ p ∉ J
+  known : ∀ p l, c.nodes p = some l → p ∈ J ∧ l.disk = l.st ∧ l.st.view = viewOf c p
+  fresh : ∀ p, p ∈ J → c.nodes p = none → viewOf c p = ∅
+
+omit [DecidableEq ν] [DecidableEq μ] in
+theorem getElem_config_eq_nodes
+    (c : Framework.RealStsMulticastMultisetLog.Config ν μ (RstsState σ μ)) (p : ν) :
+    c[p] = c.nodes p :=
+  rfl
+
+/-! ### One event changes the world as one step changes the configuration -/
+
+omit [DecidableEq μ] in
+theorem worldOfConfig_apply_wait (start : ν → σ) (T T' : ℕ)
+    {c c' : Framework.RealStsMulticastMultisetLog.Config ν μ (RstsState σ μ)}
+    (hs : sentOf c' = sentOf c) (hv : viewOf c' = viewOf c)
+    (hst : stateOf start c' = stateOf start c) :
+    (worldOfConfig start T c).apply (.wait T') = worldOfConfig start T' c' := by
+  simp [worldOfConfig, World.apply, hs, hv, hst]
+
+omit [DecidableEq μ] in
+theorem worldOfConfig_apply_send (start : ν → σ) (T : ℕ)
+    {c c' : Framework.RealStsMulticastMultisetLog.Config ν μ (RstsState σ μ)} (p : ν) (m : μ)
+    (hs : sentOf c' = insert m (sentOf c))
+    (hv : viewOf c' = Function.update (viewOf c) p (insert m (viewOf c p)))
+    (hst : stateOf start c' = stateOf start c) :
+    (worldOfConfig start T c).apply (.send p m) = worldOfConfig start T c' := by
+  simp [worldOfConfig, World.apply, hs, hv, hst]
+
+omit [DecidableEq μ] in
+theorem worldOfConfig_apply_deliver (start : ν → σ) (T : ℕ)
+    {c c' : Framework.RealStsMulticastMultisetLog.Config ν μ (RstsState σ μ)}
+    (received : ν → Set μ)
+    (hs : sentOf c' = sentOf c) (hv : viewOf c' = fun v => viewOf c v ∪ received v)
+    (hst : stateOf start c' = stateOf start c) :
+    (worldOfConfig start T c).apply (.deliver received) = worldOfConfig start T c' := by
+  simp [worldOfConfig, World.apply, hs, hv, hst]
+
+omit [DecidableEq μ] in
+theorem worldOfConfig_apply_move (start : ν → σ) (T : ℕ)
+    {c c' : Framework.RealStsMulticastMultisetLog.Config ν μ (RstsState σ μ)} (p : ν) (s' : σ)
+    (hs : sentOf c' = sentOf c) (hv : viewOf c' = viewOf c)
+    (hst : stateOf start c' = Function.update (stateOf start c) p s') :
+    (worldOfConfig start T c).apply (.move p s') = worldOfConfig start T c' := by
+  simp [worldOfConfig, World.apply, hs, hv, hst]
+
+/-! ### What a completed reaction leaves -/
+
+omit [DecidableEq μ] in
+theorem applyNodeStepResult_nil
+    (Pr : Framework.RealStsMulticastMultisetLog.Protocol ν μ (RstsState σ μ) Empty) (p : ν)
+    (s' : RstsState σ μ)
+    (c : Framework.RealStsMulticastMultisetLog.Config ν μ (RstsState σ μ))
+    (l : Framework.RealStsMulticastMultisetLog.Local ν μ (RstsState σ μ))
+    (hl : c.nodes p = some l) :
+    Framework.RealStsMulticastMultisetLog.applyNodeStepResult Pr p ⟨s', []⟩ c =
+      { c with nodes := fun q => if p = q then some ⟨s', Pr.persist s'⟩ else c.nodes q } := by
+  simp [Framework.RealStsMulticastMultisetLog.applyNodeStepResult,
+      Framework.RealStsMulticastMultisetLog.applyEffects,
+      Framework.RealStsMulticastMultisetLog.Config.setNode, getElem_config_eq_nodes, hl]
+
+omit [DecidableEq μ] in
+theorem applyNodeStepResult_send
+    (Pr : Framework.RealStsMulticastMultisetLog.Protocol ν μ (RstsState σ μ) Empty) (p : ν)
+    (s' : RstsState σ μ)
+    (a : Framework.RealStsMulticastMultisetLog.Addressed ν μ)
+    (c : Framework.RealStsMulticastMultisetLog.Config ν μ (RstsState σ μ))
+    (l : Framework.RealStsMulticastMultisetLog.Local ν μ (RstsState σ μ))
+    (hl : c.nodes p = some l) :
+    Framework.RealStsMulticastMultisetLog.applyNodeStepResult Pr p ⟨s', [.send a]⟩ c =
+      { c with
+        sent := a.sign p ::ₘ c.sent
+        nodes := fun q => if p = q then some ⟨s', Pr.persist s'⟩ else c.nodes q } := by
+  simp [Framework.RealStsMulticastMultisetLog.applyNodeStepResult,
+      Framework.RealStsMulticastMultisetLog.applyEffects,
+      Framework.RealStsMulticastMultisetLog.applyEffect,
+      Framework.RealStsMulticastMultisetLog.Config.setNode, getElem_config_eq_nodes, hl]
+
+/-! ### Readings after a change of the configuration -/
+
+omit [DecidableEq ν] [DecidableEq μ] in
+theorem sentOf_cons {c c' : Framework.RealStsMulticastMultisetLog.Config ν μ (RstsState σ μ)}
+    (e : Framework.RealStsMulticastMultisetLog.Envelope ν μ)
+    (hsent : c'.sent = e ::ₘ c.sent) : sentOf c' = insert e.msg (sentOf c) := by
+  ext m
+  simp only [sentOf, hsent, Multiset.mem_cons, Set.mem_ofPred_eq, Set.mem_insert_iff]
+  constructor
+  · rintro ⟨e', rfl | he', rfl⟩
+    · exact .inl rfl
+    · exact .inr ⟨e', he', rfl⟩
+  · rintro (rfl | ⟨e', he', rfl⟩)
+    · exact ⟨e, .inl rfl, rfl⟩
+    · exact ⟨e', .inr he', rfl⟩
+
+omit [DecidableEq μ] in
+theorem viewOf_cons {c c' : Framework.RealStsMulticastMultisetLog.Config ν μ (RstsState σ μ)}
+    (e : Framework.RealStsMulticastMultisetLog.Envelope ν μ)
+    (hsent : c'.sent = e ::ₘ c.sent) (hview : c'.view = c.view) :
+    viewOf c' = Function.update (viewOf c) e.sender (insert e.msg (viewOf c e.sender)) := by
+  funext v
+  ext m
+  by_cases h : v = e.sender
+  · subst h
+    simp only [viewOf, hsent, hview, Multiset.mem_cons, Set.mem_ofPred_eq, Function.update_self,
+      Set.mem_insert_iff]
+    constructor
+    · rintro (h | ⟨e', rfl | he', hs, rfl⟩)
+      · exact .inr (.inl h)
+      · exact .inl rfl
+      · exact .inr (.inr ⟨e', he', hs, rfl⟩)
+    · rintro (rfl | h | ⟨e', he', hs, rfl⟩)
+      · exact .inr ⟨e, .inl rfl, rfl, rfl⟩
+      · exact .inl h
+      · exact .inr ⟨e', .inr he', hs, rfl⟩
+  · simp only [viewOf, hsent, hview, Multiset.mem_cons, Set.mem_ofPred_eq,
+      Function.update_of_ne h]
+    constructor
+    · rintro (h' | ⟨e', rfl | he', hs, rfl⟩)
+      · exact .inl h'
+      · exact absurd hs.symm h
+      · exact .inr ⟨e', he', hs, rfl⟩
+    · rintro (h' | ⟨e', he', hs, rfl⟩)
+      · exact .inl h'
+      · exact .inr ⟨e', .inr he', hs, rfl⟩
+
+theorem viewOf_receive (c : Framework.RealStsMulticastMultisetLog.Config ν μ (RstsState σ μ))
+    (p : ν) (sm : Framework.RealStsMulticastMultisetLog.SignedMsg ν μ) :
+    viewOf (Framework.RealStsMulticastMultisetLog.receive p sm c) = fun v => viewOf c v ∪
+        (if v = p then {sm.msg} else ∅) := by
+  funext v
+  ext m
+  by_cases h : p = v
+  · subst h
+    simp only [viewOf, Framework.RealStsMulticastMultisetLog.receive, ite_true, Finset.mem_insert,
+        Set.mem_ofPred_eq, Set.mem_union,
+      Set.mem_singleton_iff]
+    constructor
+    · rintro (⟨sm', rfl | h', rfl⟩ | h')
+      · exact .inr rfl
+      · exact .inl (.inl ⟨sm', h', rfl⟩)
+      · exact .inl (.inr h')
+    · rintro ((⟨sm', h', rfl⟩ | h') | rfl)
+      · exact .inl ⟨sm', .inr h', rfl⟩
+      · exact .inr h'
+      · exact .inl ⟨sm, .inl rfl, rfl⟩
+  · have h' : ¬ v = p := fun e => h e.symm
+    simp [viewOf, Framework.RealStsMulticastMultisetLog.receive, h, h']
+
+omit [DecidableEq μ] in
+theorem stateOf_of_nodes (start : ν → σ)
+    {c c' : Framework.RealStsMulticastMultisetLog.Config ν μ (RstsState σ μ)} (p : ν)
+    (s₂ : RstsState σ μ)
+    (hn : c'.nodes = fun q => if p = q then some ⟨s₂, s₂⟩ else c.nodes q) :
+    stateOf start c' = Function.update (stateOf start c) p s₂.state := by
+  funext v
+  by_cases h : p = v
+  · subst h
+    simp [stateOf, hn]
+  · have h' : v ≠ p := fun e => h e.symm
+    simp [stateOf, hn, h, Function.update_of_ne h']
+
+omit [DecidableEq μ] in
+theorem inv_of_nodes {start : ν → σ} {J : Set ν}
+    {c c' : Framework.RealStsMulticastMultisetLog.Config ν μ (RstsState σ μ)}
+    (inv : Inv start J c) (p : ν) (s₂ : RstsState σ μ) (hp : p ∈ J) (hadv : c'.adv = c.adv)
+    (hn : c'.nodes = fun q => if p = q then some ⟨s₂, s₂⟩ else c.nodes q)
+    (hvq : ∀ q, q ≠ p → viewOf c' q = viewOf c q) (hvp : s₂.view = viewOf c' p) :
+    Inv start J c' := by
+  refine ⟨fun q => hadv ▸ inv.adv q, fun q l hq => ?_, fun q hqJ hq => ?_⟩
+  · by_cases h : p = q
+    · subst h
+      simp only [hn, ite_true, Option.some.injEq] at hq
+      subst hq
+      exact ⟨hp, rfl, hvp⟩
+    · simp only [hn, h, ite_false] at hq
+      have h' : q ≠ p := fun e => h e.symm
+      rw [hvq q h']
+      exact inv.known q l hq
+  · by_cases h : p = q
+    · subst h
+      simp [hn] at hq
+    · simp only [hn, h, ite_false] at hq
+      have h' : q ≠ p := fun e => h e.symm
+      rw [hvq q h']
+      exact inv.fresh q hqJ hq
+
+omit [DecidableEq ν] [DecidableEq μ] in
+theorem inv_of_same_nodes {start : ν → σ} {J : Set ν}
+    {c c' : Framework.RealStsMulticastMultisetLog.Config ν μ (RstsState σ μ)}
+    (inv : Inv start J c) (hadv : c'.adv = c.adv) (hn : c'.nodes = c.nodes)
+    (hv : ∀ q ∈ J, viewOf c' q = viewOf c q) : Inv start J c' := by
+  refine ⟨fun q => hadv ▸ inv.adv q, fun q l hq => ?_, fun q hqJ hq => ?_⟩
+  · rw [hn] at hq
+    have := inv.known q l hq
+    rw [hv q this.1]
+    exact this
+  · rw [hn] at hq
+    rw [hv q hqJ]
+    exact inv.fresh q hqJ hq
+
+theorem envelope_mem_cons_sub (e : Framework.RealStsMulticastMultisetLog.Envelope ν μ)
+    (s : Multiset (Framework.RealStsMulticastMultisetLog.Envelope ν μ)) : e ∈ (e ::ₘ s) - s := by
+  rw [← Multiset.singleton_add, Multiset.add_sub_cancel_right]
+  exact Multiset.mem_singleton_self e
+
+/-! ### One step of the framework is one event of the network model -/
+
+open Classical in
+/-- The event of the network model that a step from `c` to `c'` labelled `a` is, at the time `T`.
+
+A clock change waits to the greater reading, and a tick is its send, its move or a wait.
+
+A delivery gives the message to its recipient alone, and an adversarial send is a send.
+
+Any other step is a wait at the current time. -/
+noncomputable def stepEvent (start : ν → σ) (T : ℕ)
+    (a : Framework.RealStsMulticastMultisetLog.Action ν μ Empty)
+    (c c' : Framework.RealStsMulticastMultisetLog.Config ν μ (RstsState σ μ)) : Event ν μ σ :=
+  match a with
+  | .setClock _ t => .wait (max T t)
+  | .tick p =>
+    if h : ∃ m, c'.sent = (⟨m, .all⟩ : Framework.RealStsMulticastMultisetLog.Addressed ν μ).sign p
+        ::ₘ c.sent then .send p h.choose
+    else if stateOf start c' p = stateOf start c p then .wait T
+    else .move p (stateOf start c' p)
+  | .deliver p e => .deliver fun v => if v = p then {e.msg} else ∅
+  | .adversarial p m _ => .send p m
+  | _ => .wait T
+
+omit [DecidableEq ν] [DecidableEq μ] in
+theorem not_exists_sign_cons (p : ν)
+    (s : Multiset (Framework.RealStsMulticastMultisetLog.Envelope ν μ)) :
+    ¬ ∃ m, s = (⟨m, .all⟩ : Framework.RealStsMulticastMultisetLog.Addressed ν μ).sign p ::ₘ s := by
+  rintro ⟨m, hm⟩
+  have := congrArg Multiset.card hm
+  simp at this
+
+omit [DecidableEq μ] in
+/-- A tick that puts one envelope on the wire is the send of its message. -/
+theorem stepEvent_tick_send (start : ν → σ) (T : ℕ) (p : ν) (m : μ)
+    {c c' : Framework.RealStsMulticastMultisetLog.Config ν μ (RstsState σ μ)}
+    (hsent : c'.sent = (⟨m, .all⟩ : Framework.RealStsMulticastMultisetLog.Addressed ν μ).sign p ::ₘ
+    c.sent) :
+    stepEvent start T (.tick p) c c' = .send p m := by
+  have hex : ∃ m, c'.sent = (⟨m, .all⟩ : Framework.RealStsMulticastMultisetLog.Addressed ν μ).sign p
+      ::ₘ c.sent := ⟨m, hsent⟩
+  have hch : hex.choose = m := by
+    have h : (⟨m, .all⟩ : Framework.RealStsMulticastMultisetLog.Addressed ν μ).sign p ::ₘ c.sent =
+        (⟨hex.choose, .all⟩ : Framework.RealStsMulticastMultisetLog.Addressed ν μ).sign p ::ₘ
+        c.sent := hsent.symm.trans hex.choose_spec
+    have := (Multiset.cons_inj_left _).mp h
+    simpa [Framework.RealStsMulticastMultisetLog.Addressed.sign] using this.symm
+  simp only [stepEvent, hex, ↓reduceDIte, hch]
+
+omit [DecidableEq μ] in
+/-- A tick that puts nothing on the wire and keeps the state of `P` is a wait. -/
+theorem stepEvent_tick_same (start : ν → σ) (T : ℕ) (p : ν)
+    {c c' : Framework.RealStsMulticastMultisetLog.Config ν μ (RstsState σ μ)}
+    (hsent : c'.sent = c.sent) (hst : stateOf start c' p = stateOf start c p) :
+    stepEvent start T (.tick p) c c' = .wait T := by
+  have hex : ¬ ∃ m, c'.sent = (⟨m, .all⟩ : Framework.RealStsMulticastMultisetLog.Addressed ν μ).sign
+      p ::ₘ c.sent := by
+    rw [hsent]
+    exact not_exists_sign_cons p c.sent
+  simp only [stepEvent, hex, ↓reduceDIte, hst, ↓reduceIte]
+
+omit [DecidableEq μ] in
+/-- A tick that puts nothing on the wire and changes the state of `P` is a move. -/
+theorem stepEvent_tick_move (start : ν → σ) (T : ℕ) (p : ν)
+    {c c' : Framework.RealStsMulticastMultisetLog.Config ν μ (RstsState σ μ)}
+    (hsent : c'.sent = c.sent) (hst : stateOf start c' p ≠ stateOf start c p) :
+    stepEvent start T (.tick p) c c' = .move p (stateOf start c' p) := by
+  have hex : ¬ ∃ m, c'.sent = (⟨m, .all⟩ : Framework.RealStsMulticastMultisetLog.Addressed ν μ).sign
+      p ::ₘ c.sent := by
+    rw [hsent]
+    exact not_exists_sign_cons p c.sent
+  simp only [stepEvent, hex, ↓reduceDIte, hst, ↓reduceIte]
+
+omit [DecidableEq μ] in
+/-- A step is the event `send p m` exactly when it is a tick of `p` that puts `m` on the wire.
+
+The message is addressed to every validator; otherwise the step is an adversarial send by `p`. -/
+theorem stepEvent_eq_send_iff (start : ν → σ) (T : ℕ)
+    (a : Framework.RealStsMulticastMultisetLog.Action ν μ Empty)
+    (c c' : Framework.RealStsMulticastMultisetLog.Config ν μ (RstsState σ μ)) (p : ν) (m : μ) :
+    stepEvent start T a c c' = .send p m ↔
+      (a = .tick p ∧ c'.sent =
+      (⟨m, .all⟩ : Framework.RealStsMulticastMultisetLog.Addressed ν μ).sign p ::ₘ c.sent) ∨
+        ∃ recipients, a = .adversarial p m recipients := by
+  constructor
+  · intro h
+    cases a with
+    | tick q =>
+      by_cases hex : ∃ m, c'.sent =
+          (⟨m, .all⟩ : Framework.RealStsMulticastMultisetLog.Addressed ν μ).sign q ::ₘ c.sent
+      · simp only [stepEvent, hex, ↓reduceDIte, Event.send.injEq] at h
+        obtain ⟨rfl, hm⟩ := h
+        have := hex.choose_spec
+        rw [hm] at this
+        exact .inl ⟨rfl, this⟩
+      · by_cases hst : stateOf start c' q = stateOf start c q
+        · simp [stepEvent, hex, hst] at h
+        · simp [stepEvent, hex, hst] at h
+    | adversarial q m' recipients =>
+      simp only [stepEvent, Event.send.injEq] at h
+      obtain ⟨rfl, rfl⟩ := h
+      exact .inr ⟨recipients, rfl⟩
+    | _ => simp [stepEvent] at h
+  · rintro (⟨rfl, hsent⟩ | ⟨recipients, rfl⟩)
+    · exact stepEvent_tick_send start T p m hsent
+    · rfl
+
+/-- Under the map's conditions on one step, the step keeps the invariant and is one allowed event.
+
+The conditions: no corruption, no crash during a reaction, a tick at the latest reading, no forgery.
+
+The event takes the world read off the first configuration to the world read off the second. -/
+theorem step_sim (P : Protocol ν μ σ κ) (start : ν → σ) (J : Set ν) (T : ℕ)
+    {a : Framework.RealStsMulticastMultisetLog.Action ν μ Empty}
+    {c c' : Framework.RealStsMulticastMultisetLog.Config ν μ (RstsState σ μ)}
+    (hstep : Framework.RealStsMulticastMultisetLog.Step (P.toRsts start) a c c')
+    (inv : Inv start J c)
+    (hnc : ∀ p, a ≠ .corrupt p) (hncd : ∀ p na k, a ≠ .crashDuring p na k)
+    (htick : ∀ p r, a = .tick p → c.clock p = some r → r = T)
+    (hunf : ∀ e, e ∈ c'.sent - c.sent → ∀ s ∈ P.signed e.msg, s.1 ∈ J → s.1 ≠ e.sender →
+      ∃ m ∈ sentOf c, s ∈ P.signed m) :
+    Inv start J c' ∧ Allowed P J (worldOfConfig start T c) (stepEvent start T a c c') ∧
+      (worldOfConfig start T c).apply (stepEvent start T a c c') =
+        worldOfConfig start (nextTime T a) c' := by
+  obtain ⟨hen, heff⟩ := hstep
+  cases a with
+  | setClock p t =>
+    have hc' : c' = Framework.RealStsMulticastMultisetLog.setClock p t c := heff
+    subst hc'
+    exact ⟨⟨inv.adv, inv.known, inv.fresh⟩, Nat.le_max_left _ _, worldOfConfig_apply_wait start T _
+        rfl rfl rfl⟩
+  | tick p =>
+    obtain ⟨l, t, res, hl, ht, hres, hc'⟩ := heff
+    have hl : c.nodes p = some l := hl
+    have ht : c.clock p = some t := ht
+    have hc' : c' = Framework.RealStsMulticastMultisetLog.applyNodeStepResult (P.toRsts start) p res
+        c := hc'
+    have hT : t = T := htick p t rfl ht
+    obtain ⟨hpJ, hdisk, hseen⟩ := inv.known p l hl
+    have hst : stateOf start c p = l.st.state := by simp [stateOf, hl]
+    rcases hres with h | ⟨s', hm, h⟩ | ⟨m, hsnd, h⟩
+    · -- the tick does nothing
+      subst h
+      rw [applyNodeStepResult_nil _ _ _ _ l hl] at hc'
+      have hsent : c'.sent = c.sent := by rw [hc']
+      have hadv : c'.adv = c.adv := by rw [hc']
+      have hn : c'.nodes = fun q => if p = q then some ⟨l.st, l.st⟩ else c.nodes q := by
+        rw [hc']
+        rfl
+      have hvw : viewOf c' = viewOf c := by rw [hc']; rfl
+      have hso : sentOf c' = sentOf c := by rw [hc']; rfl
+      have hstate : stateOf start c' = stateOf start c :=
+        (stateOf_of_nodes start p l.st hn).trans (by rw [← hst, Function.update_eq_self])
+      rw [stepEvent_tick_same start T p hsent (congrFun hstate p)]
+      exact ⟨inv_of_nodes inv p l.st hpJ hadv hn (fun q _ => congrFun hvw q)
+        (hseen.trans (congrFun hvw p).symm), Nat.le_refl _, worldOfConfig_apply_wait start T _ hso
+        hvw hstate⟩
+    · -- the tick makes a move of `P`
+      subst h
+      rw [applyNodeStepResult_nil _ _ _ _ l hl] at hc'
+      have hsent : c'.sent = c.sent := by rw [hc']
+      have hadv : c'.adv = c.adv := by rw [hc']
+      have hn : c'.nodes = fun q => if p = q then
+          some ⟨⟨s', l.st.view⟩, ⟨s', l.st.view⟩⟩ else c.nodes q := by
+        rw [hc']
+        rfl
+      have hvw : viewOf c' = viewOf c := by rw [hc']; rfl
+      have hso : sentOf c' = sentOf c := by rw [hc']; rfl
+      have hstate := stateOf_of_nodes start p ⟨s', l.st.view⟩ hn
+      have hinv := inv_of_nodes inv p ⟨s', l.st.view⟩ hpJ hadv hn (fun q _ => congrFun hvw q)
+        (hseen.trans (congrFun hvw p).symm)
+      have hp' : stateOf start c' p = s' := by rw [hstate, Function.update_self]
+      by_cases hsame : s' = stateOf start c p
+      · -- a move to the same state is a wait
+        rw [stepEvent_tick_same start T p hsent (hp'.trans hsame)]
+        refine ⟨hinv, Nat.le_refl _, worldOfConfig_apply_wait start T _ hso hvw ?_⟩
+        rw [hstate, hsame, Function.update_eq_self]
+      · rw [stepEvent_tick_move start T p hsent (by rw [hp']; exact hsame), hp']
+        refine ⟨hinv, ⟨hpJ, ?_⟩, worldOfConfig_apply_move start T p s' hso hvw hstate⟩
+        show P.Moves p T (viewOf c p) (stateOf start c p) s'
+        rw [← hseen, hst, ← hT]
+        exact hm
+    · -- the tick sends a message `P` allows
+      subst h
+      rw [applyNodeStepResult_send _ _ _ _ _ l hl] at hc'
+      have hsent : c'.sent = (⟨m, .all⟩ : Framework.RealStsMulticastMultisetLog.Addressed ν μ).sign
+          p ::ₘ c.sent := by rw [hc']
+      have hview : c'.view = c.view := by rw [hc']
+      have hadv : c'.adv = c.adv := by rw [hc']
+      have hn : c'.nodes = fun q => if p = q then
+          some ⟨⟨l.st.state, insert m l.st.view⟩, ⟨l.st.state, insert m l.st.view⟩⟩ else c.nodes
+              q := by
+        rw [hc']
+        rfl
+      have hv := viewOf_cons
+          ((⟨m, .all⟩ : Framework.RealStsMulticastMultisetLog.Addressed ν μ).sign p) hsent hview
+      have hs := sentOf_cons
+          ((⟨m, .all⟩ : Framework.RealStsMulticastMultisetLog.Addressed ν μ).sign p) hsent
+      rw [stepEvent_tick_send start T p m hsent]
+      refine ⟨inv_of_nodes inv p ⟨l.st.state, insert m l.st.view⟩ hpJ hadv hn (fun q hq => ?_) ?_,
+        ⟨fun s hsig hsJ hne => ?_, fun _ => ?_⟩, worldOfConfig_apply_send start T p m hs hv ?_⟩
+      · exact (congrFun hv q).trans (Function.update_of_ne hq _ _)
+      · show insert m l.st.view = _
+        rw [congrFun hv p, hseen]
+        simp [Framework.RealStsMulticastMultisetLog.Addressed.sign]
+      · exact hunf ((⟨m, .all⟩ : Framework.RealStsMulticastMultisetLog.Addressed ν μ).sign p)
+          (by rw [hsent]; exact envelope_mem_cons_sub _ _)
+          s hsig hsJ hne
+      · show P.Sends p T (viewOf c p) (stateOf start c p) m
+        rw [← hseen, hst, ← hT]
+        exact hsnd
+      · rw [stateOf_of_nodes start p ⟨l.st.state, insert m l.st.view⟩ hn]
+        show Function.update (stateOf start c) p l.st.state = stateOf start c
+        rw [← hst, Function.update_eq_self]
+  | deliver p e =>
+    have he : e ∈ c.sent := by
+      rcases hen with ⟨-, he, -⟩ | ⟨-, -, l, t, -, -, he, -⟩ <;> exact he
+    have hallowed : Allowed P J (worldOfConfig start T c)
+        (.deliver fun v => if v = p then {e.msg} else ∅) := by
+      intro v
+      by_cases h : v = p
+      · simp only [h, ite_true, Set.singleton_subset_iff]
+        exact ⟨e, he, rfl⟩
+      · simp [h]
+    rcases heff with ⟨hpadv, hc'⟩ | ⟨hpadv, l, t, res, hl, ht, hres, hc'⟩
+    · -- a delivery to a corrupted validator: filed into its view
+      subst hc'
+      have hpJ : p ∉ J := (inv.adv p).mp hpadv
+      refine ⟨inv_of_same_nodes inv rfl rfl (fun q hq => ?_), hallowed,
+        worldOfConfig_apply_deliver start T _ rfl (viewOf_receive c p e.toSignedMsg) rfl⟩
+      have hqp : ¬ q = p := fun h => hpJ (h ▸ hq)
+      rw [viewOf_receive]
+      simp [hqp]
+    · -- a delivery to an honest validator: filed, and recorded by its reaction
+      have hl : c.nodes p = some l := hl
+      have hres : res = ⟨⟨l.st.state, insert e.msg l.st.view⟩, []⟩ := hres
+      have hc' : c' = Framework.RealStsMulticastMultisetLog.applyNodeStepResult (P.toRsts start) p
+          res (Framework.RealStsMulticastMultisetLog.receive p e.toSignedMsg c) := hc'
+      subst hres
+      rw [applyNodeStepResult_nil _ _ _
+          (Framework.RealStsMulticastMultisetLog.receive p e.toSignedMsg c) l hl] at hc'
+      subst hc'
+      obtain ⟨hpJ, hdisk, hseen⟩ := inv.known p l hl
+      have hst : stateOf start c p = l.st.state := by simp [stateOf, hl]
+      have hv : viewOf (Framework.RealStsMulticastMultisetLog.receive p e.toSignedMsg c) =
+          fun v => viewOf c v ∪ (if v = p then {e.msg} else ∅) := viewOf_receive c p e.toSignedMsg
+      refine ⟨inv_of_nodes inv p ⟨l.st.state, insert e.msg l.st.view⟩ hpJ rfl rfl (fun q hq => ?_)
+          ?_,
+        hallowed, worldOfConfig_apply_deliver start T _ rfl hv ?_⟩
+      · show viewOf (Framework.RealStsMulticastMultisetLog.receive p e.toSignedMsg c) q = _
+        rw [hv]
+        simp [hq]
+      · show insert e.msg l.st.view = viewOf
+          (Framework.RealStsMulticastMultisetLog.receive p e.toSignedMsg c) p
+        rw [hv, hseen]
+        simp only [ite_true, Set.union_singleton]
+      · rw [stateOf_of_nodes start p ⟨l.st.state, insert e.msg l.st.view⟩ rfl]
+        show Function.update (stateOf start c) p l.st.state = stateOf start c
+        rw [← hst, Function.update_eq_self]
+  | corrupt p => exact absurd rfl (hnc p)
+  | crash p =>
+    have hc' : c' = { c with crashed := insert p c.crashed } := heff
+    subst hc'
+    exact ⟨⟨inv.adv, inv.known, inv.fresh⟩, Nat.le_refl _, worldOfConfig_apply_wait start T _ rfl
+        rfl rfl⟩
+  | crashDuring p na k => exact absurd rfl (hncd p na k)
+  | restart p keep =>
+    obtain ⟨hpadv, -, -⟩ := hen
+    obtain ⟨t, ht, hc'⟩ := heff
+    have hpJ : p ∈ J := by
+      by_contra h
+      exact hpadv ((inv.adv p).mpr h)
+    cases hl : c.nodes p with
+    | some l =>
+      obtain ⟨-, hdisk, hseen⟩ := inv.known p l hl
+      have hst : stateOf start c p = l.st.state := by simp [stateOf, hl]
+      have hc' : c' = { c with
+          nodes := fun q => if p = q then some ⟨l.st, l.st⟩ else c.nodes q
+          crashed := c.crashed.erase p } := by
+        rw [hc']
+        cases keep <;>
+            simp [Framework.RealStsMulticastMultisetLog.Config.setNode, getElem_config_eq_nodes, hl,
+            Protocol.toRsts, hdisk]
+      subst hc'
+      refine ⟨inv_of_nodes inv p l.st hpJ rfl rfl (fun _ _ => rfl) hseen, Nat.le_refl _,
+        worldOfConfig_apply_wait start T _ rfl rfl ?_⟩
+      rw [stateOf_of_nodes start p l.st rfl, ← hst, Function.update_eq_self]
+    | none =>
+      have hst : stateOf start c p = start p := by simp [stateOf, hl]
+      have hc' : c' = { c with
+          nodes := fun q => if p = q then some ⟨⟨start p, ∅⟩, ⟨start p, ∅⟩⟩ else c.nodes q
+          crashed := c.crashed.erase p } := by
+        rw [hc']
+        simp [Framework.RealStsMulticastMultisetLog.Config.setNode, getElem_config_eq_nodes, hl,
+            Protocol.toRsts, Framework.RealStsMulticastMultisetLog.Protocol.initialLocal]
+      subst hc'
+      refine ⟨inv_of_nodes inv p ⟨start p, ∅⟩ hpJ rfl rfl (fun _ _ => rfl)
+          (inv.fresh p hpJ hl).symm, Nat.le_refl _, worldOfConfig_apply_wait start T _ rfl rfl ?_⟩
+      rw [stateOf_of_nodes start p ⟨start p, ∅⟩ rfl]
+      show Function.update (stateOf start c) p (start p) = stateOf start c
+      rw [← hst, Function.update_eq_self]
+  | custom p ev => exact ev.elim
+  | adversarial p m recipients =>
+    have hpadv : p ∈ c.adv := hen
+    have hc' : c' = { c with
+        sent := ({ sender := p, msg := m, recipients :=
+            recipients } : Framework.RealStsMulticastMultisetLog.Envelope ν μ) ::ₘ c.sent } :=
+      heff
+    have hpJ : p ∉ J := (inv.adv p).mp hpadv
+    have hsent : c'.sent =
+        ({ sender := p, msg := m, recipients :=
+        recipients } : Framework.RealStsMulticastMultisetLog.Envelope ν μ) ::ₘ c.sent := by
+      rw [hc']
+    have hview : c'.view = c.view := by rw [hc']
+    have hadv : c'.adv = c.adv := by rw [hc']
+    have hn : c'.nodes = c.nodes := by rw [hc']
+    have hv := viewOf_cons _ hsent hview
+    have hs := sentOf_cons _ hsent
+    refine ⟨inv_of_same_nodes inv hadv hn (fun q hq => ?_),
+      ⟨fun s hsig hsJ hne => ?_, fun h => absurd h hpJ⟩, worldOfConfig_apply_send start T p m hs hv
+          ?_⟩
+    · have hqp : q ≠ p := fun h => hpJ (h ▸ hq)
+      exact (congrFun hv q).trans (Function.update_of_ne hqp _ _)
+    · exact hunf _ (hsent ▸ envelope_mem_cons_sub _ _) s hsig hsJ hne
+    · funext v
+      simp [stateOf, hn]
+
+/-! ### A run of the framework under the map's conditions is an execution -/
+
+/-- The time of the world after `i` steps: the greatest reading any clock was set to. -/
+def timeOf (lbl : ℕ → Framework.RealStsMulticastMultisetLog.Action ν μ Empty) : ℕ → ℕ
+  | 0 => 0
+  | i + 1 => nextTime (timeOf lbl i) (lbl i)
+
+variable {P : Protocol ν μ σ κ} {start : ν → σ}
+
+/-- The honest validators of a run: those not corrupted at its start. -/
+def honestOf (x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start)) : Set ν :=
+    {v | v ∉ (x.cfg 0).adv}
+
+/-- The map's conditions on a run of a protocol of the network model. -/
+structure Simulable (x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start)) : Prop where
+  /-- No validator is corrupted during the run. -/
+  noCorrupt : ∀ i p, x.lbl i ≠ .corrupt p
+  /-- No crash interrupts a reaction. -/
+  noCrashDuring : Framework.RealStsMulticastMultisetLog.NoCrashDuring x.toObservedRun
+  /-- A node ticks only while its clock shows the greatest reading any clock was set to. -/
+  tickAtLatest : ∀ i p r, x.lbl i = .tick p → (x.cfg i).clock p = some r → r = timeOf x.lbl i
+  /-- No envelope carries a statement of another honest validator that was not sent before. -/
+  unforgeable : ∀ i e, e ∈ (x.cfg (i + 1)).sent - (x.cfg i).sent → ∀ s ∈ P.signed e.msg,
+    s.1 ∈ honestOf x → s.1 ≠ e.sender → ∃ m ∈ sentOf (x.cfg i), s ∈ P.signed m
+
+/-- The world of the network model after `i` steps of the run. -/
+def worldOf (x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start)) (i : ℕ) : World ν μ
+    σ :=
+  worldOfConfig start (timeOf x.lbl i) (x.cfg i)
+
+/-- The time of the world after `i` steps is the greatest clock reading so far. -/
+theorem worldOf_time (x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start)) (i : ℕ) :
+    (worldOf x i).time = timeOf x.lbl i :=
+  rfl
+
+/-- The messages sent after `i` steps are those on the wire. -/
+theorem worldOf_sent (x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start)) (i : ℕ) :
+    (worldOf x i).sent = sentOf (x.cfg i) :=
+  rfl
+
+/-- The views after `i` steps are read off the configuration. -/
+theorem worldOf_view (x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start)) (i : ℕ) :
+    (worldOf x i).view = viewOf (x.cfg i) :=
+  rfl
+
+/-- The states after `i` steps are read off the configuration. -/
+theorem worldOf_state (x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start)) (i : ℕ) :
+    (worldOf x i).state = stateOf start (x.cfg i) :=
+  rfl
+
+theorem inv_of_simulable {x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start)}
+    (h : Simulable x) :
+    ∀ i, Inv start (honestOf x) (x.cfg i)
+  | 0 => by
+    obtain ⟨hnodes, -, hview, hsent⟩ := x.init
+    refine ⟨fun p => by simp [honestOf], fun p l hl => ?_, fun p _ _ => ?_⟩
+    · have := hnodes p
+      rw [getElem_config_eq_nodes, hl] at this
+      cases this
+    · ext m
+      simp [viewOf, hview p, hsent]
+  | i + 1 =>
+    (step_sim P start _ (timeOf x.lbl i) (x.step i) (inv_of_simulable h i) (h.noCorrupt i)
+      (fun p na k => h.noCrashDuring i p na k) (h.tickAtLatest i) (h.unforgeable i)).1
+
+/-- The event of the network model that step `i` of the run is. -/
+noncomputable def eventOf (x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start))
+    (i : ℕ) : Event ν μ σ :=
+  stepEvent start (timeOf x.lbl i) (x.lbl i) (x.cfg i) (x.cfg (i + 1))
+
+theorem event_spec {x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start)}
+    (h : Simulable x) (i : ℕ) :
+    Allowed P (honestOf x) (worldOf x i) (eventOf x i) ∧
+      (worldOf x i).apply (eventOf x i) = worldOf x (i + 1) :=
+  (step_sim P start _ (timeOf x.lbl i) (x.step i) (inv_of_simulable h i) (h.noCorrupt i)
+    (fun p na k => h.noCrashDuring i p na k) (h.tickAtLatest i) (h.unforgeable i)).2
+
+theorem worldAt_eventOf {x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start)}
+    (h : Simulable x) :
+    ∀ n, worldAt (World.initial 0 start) (eventOf x) n = worldOf x n
+  | 0 => by
+    obtain ⟨hnodes, -, hview, hsent⟩ := x.init
+    show World.initial 0 start = worldOfConfig start 0 (x.cfg 0)
+    simp only [World.initial, worldOfConfig, World.mk.injEq, true_and]
+    refine ⟨?_, ?_, ?_⟩
+    · ext m
+      simp [sentOf, hsent]
+    · funext v
+      ext m
+      simp [viewOf, hview v, hsent]
+    · funext v
+      have := hnodes v
+      rw [getElem_config_eq_nodes] at this
+      simp [stateOf, this]
+  | n + 1 => by
+    rw [worldAt, worldAt_eventOf h n]
+    exact (event_spec h n).2
+
+/-- The map: a run under the map's conditions, as an execution of the protocol in the network model.
+
+Its honest validators are the run's, and it has one event per step. -/
+noncomputable def toExecution {x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start)}
+    (h : Simulable x) :
+    Execution P (honestOf x) where
+  startTime := 0
+  start := start
+  events := eventOf x
+  allowed n := by
+    rw [worldAt_eventOf h n]
+    exact (event_spec h n).1
+
+/-- After each number of steps, the execution's world is the world read off the run. -/
+theorem toExecution_world {x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start)}
+    (h : Simulable x) (n : ℕ) :
+    (toExecution h).world n = worldOf x n :=
+  worldAt_eventOf h n
+
+/-- The events of the execution are the run's steps, read by `stepEvent`. -/
+theorem toExecution_events {x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start)}
+    (h : Simulable x) (n : ℕ) :
+    (toExecution h).events n = eventOf x n :=
+  rfl
+
+/-- A tick of `p` that puts the message `m` on the wire is the event `send p m`. -/
+theorem toExecution_events_send {x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start)}
+    (h : Simulable x) (n : ℕ) (p : ν)
+    (m : μ) (htick : x.lbl n = .tick p)
+    (hsent : (x.cfg (n + 1)).sent =
+    (⟨m, .all⟩ : Framework.RealStsMulticastMultisetLog.Addressed ν μ).sign p ::ₘ (x.cfg n).sent) :
+    (toExecution h).events n = .send p m := by
+  rw [toExecution_events, eventOf, htick]
+  exact stepEvent_tick_send start _ p m hsent
+
+/-- An event of the execution is `send p m` exactly when the step is a tick of `p` that sends `m`.
+
+The message is put on the wire to every validator; otherwise the step is an adversarial send. -/
+theorem toExecution_events_send_iff
+    {x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start)} (h : Simulable x) (n : ℕ)
+    (p : ν)
+    (m : μ) :
+    (toExecution h).events n = .send p m ↔
+      (x.lbl n = .tick p ∧
+        (x.cfg (n + 1)).sent =
+        (⟨m, .all⟩ : Framework.RealStsMulticastMultisetLog.Addressed ν μ).sign p ::ₘ (x.cfg n).sent)
+        ∨
+        ∃ recipients, x.lbl n = .adversarial p m recipients :=
+  stepEvent_eq_send_iff start _ _ _ _ p m
+
+/-- The execution starts at time zero. -/
+theorem toExecution_startTime {x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start)}
+    (h : Simulable x) : (toExecution h).startTime = 0 :=
+  rfl
+
+/-- The execution starts from the start states of the run's protocol. -/
+theorem toExecution_start {x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start)}
+    (h : Simulable x) : (toExecution h).start = start :=
+  rfl
+
+/-- A tick of `p` either leaves the wire as it was or puts one message of `p` on it, to all. -/
+theorem sent_of_tick {a : Framework.RealStsMulticastMultisetLog.Action ν μ Empty}
+    {c c' : Framework.RealStsMulticastMultisetLog.Config ν μ (RstsState σ μ)} {p : ν}
+    (hstep : Framework.RealStsMulticastMultisetLog.Step (P.toRsts start) a c c')
+    (htick : a = .tick p) :
+    c'.sent = c.sent ∨
+      ∃ m, c'.sent = (⟨m, .all⟩ : Framework.RealStsMulticastMultisetLog.Addressed ν μ).sign p ::ₘ
+        c.sent := by
+  subst htick
+  obtain ⟨-, l, t, res, hl, -, hres, hc'⟩ := hstep
+  have hl : c.nodes p = some l := hl
+  have hc' : c' = Framework.RealStsMulticastMultisetLog.applyNodeStepResult (P.toRsts start) p
+    res c := hc'
+  rcases hres with h | ⟨s', -, h⟩ | ⟨m, -, h⟩
+  · subst h
+    rw [applyNodeStepResult_nil _ _ _ _ l hl] at hc'
+    exact .inl (by rw [hc'])
+  · subst h
+    rw [applyNodeStepResult_nil _ _ _ _ l hl] at hc'
+    exact .inl (by rw [hc'])
+  · subst h
+    rw [applyNodeStepResult_send _ _ _ _ _ l hl] at hc'
+    exact .inr ⟨m, by rw [hc']⟩
+
+/-- An event of the execution is `move p s` exactly when the step is a tick of `p` that moves.
+
+The tick puts nothing on the wire, and changes the state of `p` to `s`. -/
+theorem toExecution_events_move_iff
+    {x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start)}
+    (h : Simulable x) (n : ℕ) (p : ν) (s : σ) :
+    (toExecution h).events n = .move p s ↔
+      x.lbl n = .tick p ∧ (x.cfg (n + 1)).sent = (x.cfg n).sent ∧
+        stateOf start (x.cfg (n + 1)) p ≠ stateOf start (x.cfg n) p ∧
+          stateOf start (x.cfg (n + 1)) p = s := by
+  rw [toExecution_events, eventOf]
+  constructor
+  · intro hev
+    cases hl : x.lbl n with
+    | tick q =>
+      rw [hl] at hev
+      have hstep := x.step n
+      rw [hl] at hstep
+      by_cases hex : ∃ m, (x.cfg (n + 1)).sent =
+          (⟨m, .all⟩ : Framework.RealStsMulticastMultisetLog.Addressed ν μ).sign q ::ₘ
+          (x.cfg n).sent
+      · simp [stepEvent, hex] at hev
+      · have hsent : (x.cfg (n + 1)).sent = (x.cfg n).sent :=
+          (sent_of_tick hstep rfl).resolve_right hex
+        by_cases hst : stateOf start (x.cfg (n + 1)) q = stateOf start (x.cfg n) q
+        · simp [stepEvent, hex, hst] at hev
+        · simp only [stepEvent, hex, ↓reduceDIte, hst, ↓reduceIte, Event.move.injEq] at hev
+          obtain ⟨rfl, rfl⟩ := hev
+          exact ⟨rfl, hsent, hst, rfl⟩
+    | _ => rw [hl] at hev; simp [stepEvent] at hev
+  · rintro ⟨htick, hsent, hst, rfl⟩
+    rw [htick]
+    exact stepEvent_tick_move start _ p hsent hst
+
+/-! ### A premise carried across: partial synchrony -/
+
+/-- The partial synchrony of the network model, read on the run. -/
+def ViewSynchrony (x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start))
+    (GST Δ : ℕ) : Prop :=
+  0 < Δ ∧ (∀ T, ∃ n, T ≤ timeOf x.lbl n) ∧
+    ∀ n k, n ≤ k → ∀ v ∈ honestOf x, ∀ u ∈ honestOf x, ∀ m ∈ viewOf (x.cfg n) v,
+      max (timeOf x.lbl n) GST + Δ ≤ timeOf x.lbl k → m ∈ viewOf (x.cfg k) u
+
+theorem partiallySynchronous_iff {x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start)}
+    (h : Simulable x) (GST Δ : ℕ) :
+    (toExecution h).PartiallySynchronous GST Δ ↔ ViewSynchrony x GST Δ := by
+  simp only [Execution.PartiallySynchronous, toExecution_world]
+  rfl
+
+/-- Synchrony of the execution is the run's view synchrony from time zero. -/
+theorem synchronous_iff {x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start)}
+    (h : Simulable x) (Δ : ℕ) : (toExecution h).Synchronous Δ ↔ ViewSynchrony x 0 Δ :=
+  partiallySynchronous_iff h 0 Δ
+
+/-! ### A theorem of the network model, over runs of the framework, through the map -/
+
+/-- Through the map: a statement of an honest validator in a sent message is in its own view.
+
+It is the network model's theorem at the execution that the map gives. -/
+theorem signed_mem_viewOf {x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start)}
+    (h : Simulable x) (n : ℕ) {v : ν}
+    (honest : v ∈ honestOf x) {m : μ} (sent : m ∈ sentOf (x.cfg n)) {s : ν × κ}
+    (signs : s ∈ P.signed m) (signer : s.1 = v) :
+    ∃ m' ∈ viewOf (x.cfg n) v, s ∈ P.signed m' := by
+  have key := (toExecution h).signed_mem_view n honest (m := m)
+    (by rw [toExecution_world]; exact sent) signs signer
+  rwa [toExecution_world] at key
+
+/-! ### A theorem proved directly on runs of the framework, with no condition
+
+Crashes, crashes during a reaction, restarts from disk, corruptions and any clocks are allowed.
+-/
+
+omit [DecidableEq μ] in
+theorem applyCrashDuring_nodes_nil (p : ν) (s : RstsState σ μ) (k : ℕ)
+    (d : Framework.RealStsMulticastMultisetLog.Config ν μ (RstsState σ μ)) :
+    (Framework.RealStsMulticastMultisetLog.applyCrashDuring p ⟨s, []⟩ k d).nodes = d.nodes := by
+  simp [Framework.RealStsMulticastMultisetLog.applyCrashDuring,
+      Framework.RealStsMulticastMultisetLog.applyEffects]
+
+omit [DecidableEq μ] in
+theorem applyCrashDuring_nodes_send (p : ν) (s : RstsState σ μ)
+    (a : Framework.RealStsMulticastMultisetLog.Addressed ν μ) (k : ℕ)
+    (d : Framework.RealStsMulticastMultisetLog.Config ν μ (RstsState σ μ)) :
+    (Framework.RealStsMulticastMultisetLog.applyCrashDuring p ⟨s, [.send a]⟩ k d).nodes = d.nodes :=
+    by
+  cases k <;>
+      simp [Framework.RealStsMulticastMultisetLog.applyCrashDuring,
+      Framework.RealStsMulticastMultisetLog.applyEffects,
+      Framework.RealStsMulticastMultisetLog.applyEffect]
+
+omit [DecidableEq μ] in
+theorem keeps_of_nodes {I : ν → σ → Prop}
+    {c c' : Framework.RealStsMulticastMultisetLog.Config ν μ (RstsState σ μ)} (p : ν)
+    (s₂ : RstsState σ μ)
+    (hn : c'.nodes = fun q => if p = q then some ⟨s₂, s₂⟩ else c.nodes q) (hI : I p s₂.state)
+    (hc : ∀ q l, c.nodes q = some l → I q l.st.state ∧ I q l.disk.state) :
+    ∀ q l, c'.nodes q = some l → I q l.st.state ∧ I q l.disk.state := by
+  intro q l hq
+  by_cases h : p = q
+  · subst h
+    simp only [hn, ite_true, Option.some.injEq] at hq
+    subst hq
+    exact ⟨hI, hI⟩
+  · simp only [hn, h, ite_false] at hq
+    exact hc q l hq
+
+/-- One step of any kind keeps a property of states that the start has and every move keeps.
+
+The property holds of each known node's memory and of its disk. -/
+theorem step_keeps {I : ν → σ → Prop} (hstart : ∀ v, I v (start v))
+    (moves : ∀ v time view s s', I v s → P.Moves v time view s s' → I v s')
+    {a : Framework.RealStsMulticastMultisetLog.Action ν μ Empty}
+    {c c' : Framework.RealStsMulticastMultisetLog.Config ν μ (RstsState σ μ)}
+    (hstep : Framework.RealStsMulticastMultisetLog.Step (P.toRsts start) a c c')
+    (hc : ∀ q l, c.nodes q = some l → I q l.st.state ∧ I q l.disk.state) :
+    ∀ q l, c'.nodes q = some l → I q l.st.state ∧ I q l.disk.state := by
+  obtain ⟨hen, heff⟩ := hstep
+  cases a with
+  | setClock p t =>
+    have hc' : c' = Framework.RealStsMulticastMultisetLog.setClock p t c := heff
+    subst hc'
+    exact hc
+  | tick p =>
+    obtain ⟨l, t, res, hl, ht, hres, hc'⟩ := heff
+    have hl : c.nodes p = some l := hl
+    have hc' : c' = Framework.RealStsMulticastMultisetLog.applyNodeStepResult (P.toRsts start) p res
+        c := hc'
+    rcases hres with h | ⟨s', hm, h⟩ | ⟨m, hsnd, h⟩
+    · subst h
+      rw [applyNodeStepResult_nil _ _ _ _ l hl] at hc'
+      exact keeps_of_nodes p l.st (by rw [hc']; rfl) (hc p l hl).1 hc
+    · subst h
+      rw [applyNodeStepResult_nil _ _ _ _ l hl] at hc'
+      exact keeps_of_nodes p ⟨s', l.st.view⟩ (by rw [hc']; rfl)
+        (moves p t l.st.view l.st.state s' (hc p l hl).1 hm) hc
+    · subst h
+      rw [applyNodeStepResult_send _ _ _ _ _ l hl] at hc'
+      exact keeps_of_nodes p ⟨l.st.state, insert m l.st.view⟩ (by rw [hc']; rfl) (hc p l hl).1 hc
+  | deliver p e =>
+    rcases heff with ⟨-, hc'⟩ | ⟨-, l, t, res, hl, ht, hres, hc'⟩
+    · subst hc'
+      exact hc
+    · have hl : c.nodes p = some l := hl
+      have hres : res = ⟨⟨l.st.state, insert e.msg l.st.view⟩, []⟩ := hres
+      have hc' : c' = Framework.RealStsMulticastMultisetLog.applyNodeStepResult (P.toRsts start) p
+          res (Framework.RealStsMulticastMultisetLog.receive p e.toSignedMsg c) := hc'
+      subst hres
+      rw [applyNodeStepResult_nil _ _ _
+          (Framework.RealStsMulticastMultisetLog.receive p e.toSignedMsg c) l hl] at hc'
+      exact keeps_of_nodes p ⟨l.st.state, insert e.msg l.st.view⟩ (by rw [hc']; rfl) (hc p l hl).1
+          hc
+  | corrupt p =>
+    have hc' : c' = { c.setNode p none with
+        adv := insert p c.adv
+        clock := fun q => if p = q then none else c.clock q } := heff
+    intro q l hq
+    rw [hc'] at hq
+    by_cases h : p = q
+    · subst h
+      simp [Framework.RealStsMulticastMultisetLog.Config.setNode] at hq
+    · have hq : (if p = q then none else c.nodes q) = some l := hq
+      simp only [h, ↓reduceIte] at hq
+      exact hc q l hq
+  | crash p =>
+    have hc' : c' = { c with crashed := insert p c.crashed } := heff
+    subst hc'
+    exact hc
+  | crashDuring p na k =>
+    obtain ⟨l, t, res, hl, ht, hres, hc'⟩ := heff
+    have hn : c'.nodes = c.nodes := by
+      cases na with
+      | tick =>
+        have hc' : c' = Framework.RealStsMulticastMultisetLog.applyCrashDuring p res k c := hc'
+        rcases hres with h | ⟨s', hm, h⟩ | ⟨m, hsnd, h⟩
+        · rw [hc', h, applyCrashDuring_nodes_nil]
+        · rw [hc', h, applyCrashDuring_nodes_nil]
+        · rw [hc', h, applyCrashDuring_nodes_send]
+      | deliver e =>
+        have hc' : c' = Framework.RealStsMulticastMultisetLog.applyCrashDuring p res k
+            (Framework.RealStsMulticastMultisetLog.receive p e.toSignedMsg c) := hc'
+        have hres : res = ⟨⟨l.st.state, insert e.msg l.st.view⟩, []⟩ := hres
+        rw [hc', hres, applyCrashDuring_nodes_nil]
+        rfl
+      | custom ev => exact ev.elim
+    intro q l' hq
+    rw [hn] at hq
+    exact hc q l' hq
+  | restart p keep =>
+    obtain ⟨t, ht, hc'⟩ := heff
+    intro q l' hq
+    rw [hc'] at hq
+    by_cases h : p = q
+    · subst h
+      cases hl : c.nodes p with
+      | some l =>
+        have hq : some
+            ({ l with st := if keep then l.st else
+            l.disk } : Framework.RealStsMulticastMultisetLog.Local ν μ (RstsState σ μ)) =
+            some l' := by
+          simpa [Framework.RealStsMulticastMultisetLog.Config.setNode, getElem_config_eq_nodes, hl,
+              Protocol.toRsts] using hq
+        cases hq
+        cases keep
+        · exact ⟨(hc p l hl).2, (hc p l hl).2⟩
+        · exact ⟨(hc p l hl).1, (hc p l hl).2⟩
+      | none =>
+        have hq : some
+            (⟨⟨start p, ∅⟩, ⟨start p, ∅⟩⟩ : Framework.RealStsMulticastMultisetLog.Local ν μ
+            (RstsState σ μ)) = some l' := by
+          simpa [Framework.RealStsMulticastMultisetLog.Config.setNode, getElem_config_eq_nodes, hl,
+              Protocol.toRsts, Framework.RealStsMulticastMultisetLog.Protocol.initialLocal] using hq
+        cases hq
+        exact ⟨hstart p, hstart p⟩
+    · have hq : (if p = q then _ else c.nodes q) = some l' := hq
+      simp only [h, ↓reduceIte] at hq
+      exact hc q l' hq
+  | custom p ev => exact ev.elim
+  | adversarial p m recipients =>
+    have hc' : c' = { c with
+        sent := ({ sender := p, msg := m, recipients :=
+            recipients } : Framework.RealStsMulticastMultisetLog.Envelope ν μ) ::ₘ c.sent } :=
+      heff
+    subst hc'
+    exact hc
+
+/-- Directly on the framework's runs, with no condition: an invariant of the protocol's states.
+
+A property that the start has and every move keeps holds of every known node's memory and disk.
+
+It holds in every configuration of every run. -/
+theorem state_invariant {I : ν → σ → Prop} (hstart : ∀ v, I v (start v))
+    (moves : ∀ v time view s s', I v s → P.Moves v time view s s' → I v s')
+    (x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start)) :
+    ∀ i q l, (x.cfg i).nodes q = some l → I q l.st.state ∧ I q l.disk.state
+  | 0 => by
+    intro q l hq
+    have := x.init.1 q
+    rw [getElem_config_eq_nodes, hq] at this
+    cases this
+  | i + 1 => step_keeps hstart moves (x.step i) (state_invariant hstart moves x i)
+
+/-! ### A result that uses both: it holds under the map's conditions -/
+
+/-- Under the map's conditions, a known node's state has an invariant property of the protocol.
+
+A statement that the node signed in a sent message is also in a message that it has recorded.
+
+The first part holds directly on the run, and the second through the map. -/
+theorem signed_mem_seen {I : ν → σ → Prop} (hstart : ∀ v, I v (start v))
+    (moves : ∀ v time view s s', I v s → P.Moves v time view s s' → I v s')
+    {x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start)} (h : Simulable x) (n : ℕ)
+    {v : ν}
+    {l : Framework.RealStsMulticastMultisetLog.Local ν μ (RstsState σ μ)}
+    (hl : (x.cfg n).nodes v = some l) {m : μ}
+    (sent : m ∈ sentOf (x.cfg n)) {s : ν × κ} (signs : s ∈ P.signed m) (signer : s.1 = v) :
+    I v l.st.state ∧ ∃ m' ∈ l.st.view, s ∈ P.signed m' := by
+  obtain ⟨hJ, -, hseen⟩ := (inv_of_simulable h n).known v l hl
+  refine ⟨(state_invariant hstart moves x n v l hl).1, ?_⟩
+  rw [hseen]
+  exact signed_mem_viewOf h n hJ sent signs signer
+
+/-! ### The tick condition from two conditions of the framework -/
+
+omit [DecidableEq ν] [DecidableEq μ] in
+theorem timeOf_mono (lbl : ℕ → Framework.RealStsMulticastMultisetLog.Action ν μ Empty) {i j : ℕ}
+    (hij : i ≤ j) :
+    timeOf lbl i ≤ timeOf lbl j := by
+  induction hij with
+  | refl => exact le_rfl
+  | @step j' _ ih =>
+    refine ih.trans ?_
+    show timeOf lbl j' ≤ nextTime (timeOf lbl j') (lbl j')
+    cases lbl j' <;> simp [nextTime]
+
+omit [DecidableEq ν] [DecidableEq μ] in
+theorem le_timeOf (lbl : ℕ → Framework.RealStsMulticastMultisetLog.Action ν μ Empty) {j i : ℕ}
+    (hji : j < i) {q : ν} {t : ℕ}
+    (hj : lbl j = .setClock q t) : t ≤ timeOf lbl i := by
+  refine le_trans ?_ (timeOf_mono lbl hji)
+  show t ≤ nextTime (timeOf lbl j) (lbl j)
+  rw [hj]
+  exact Nat.le_max_right _ _
+
+omit [DecidableEq ν] [DecidableEq μ] in
+theorem timeOf_le (lbl : ℕ → Framework.RealStsMulticastMultisetLog.Action ν μ Empty) (R : ℕ) :
+    ∀ i, (∀ j < i, ∀ q t, lbl j = .setClock q t → t ≤ R) → timeOf lbl i ≤ R
+  | 0, _ => Nat.zero_le _
+  | i + 1, hall => by
+    have ih := timeOf_le lbl R i fun j hj q t h => hall j (Nat.lt_succ_of_lt hj) q t h
+    show nextTime (timeOf lbl i) (lbl i) ≤ R
+    cases hl : lbl i with
+    | setClock q t => exact Nat.max_le.mpr ⟨ih, hall i (Nat.lt_succ_self i) q t hl⟩
+    | _ => exact ih
+
+/-- A clock that reads `r` was set to `r` by an earlier step (any protocol, any run). -/
+theorem exists_setClock_of_clock {Node Msg NodeState Ev : Type} [DecidableEq Node]
+    [DecidableEq Msg] {Pr : Framework.RealStsMulticastMultisetLog.Protocol Node Msg NodeState Ev}
+    (x : Framework.RealStsMulticastMultisetLog.Exec Pr) (p : Node) (r : ℕ) :
+    ∀ i, (x.cfg i).clock p = some r → ∃ j < i, x.lbl j = .setClock p r
+  | 0, h => by
+    have := x.init.2.1 p
+    rw [this] at h
+    cases h
+  | i + 1, h => by
+    by_cases hset : ∃ t, x.lbl i = .setClock p t
+    · obtain ⟨t, ht⟩ := hset
+      have hstep := x.step i
+      rw [ht] at hstep
+      have hc : x.cfg (i + 1) = Framework.RealStsMulticastMultisetLog.setClock p t (x.cfg i) :=
+          hstep.2
+      rw [hc] at h
+      have : some t = some r := by simpa [Framework.RealStsMulticastMultisetLog.setClock] using h
+      cases this
+      exact ⟨i, Nat.lt_succ_self i, ht⟩
+    · by_cases hcor : x.lbl i = .corrupt p
+      · have hstep := x.step i
+        rw [hcor] at hstep
+        have hc : x.cfg (i + 1) = { (x.cfg i).setNode p none with
+            adv := insert p (x.cfg i).adv
+            clock := fun q => if p = q then none else (x.cfg i).clock q } := hstep.2
+        rw [hc] at h
+        simp at h
+      · have same : (x.cfg (i + 1)).clock p = (x.cfg i).clock p :=
+          x.clock_succ (fun t ht => hset ⟨t, ht⟩) hcor
+        rw [same] at h
+        obtain ⟨j, hj, hl⟩ := exists_setClock_of_clock x p r i h
+        exact ⟨j, Nat.lt_succ_of_lt hj, hl⟩
+
+/-- The map's condition on ticks follows from two conditions of the framework.
+
+Every clock change to `t` is at the real time `t`, and no tick is taken later than its reading. -/
+theorem tickAtLatest_of_clockAtTime
+    (x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start))
+    (hclock : Framework.RealStsMulticastMultisetLog.ClockAtTime x.toObservedRun)
+    (hacts : Framework.RealStsMulticastMultisetLog.ActsWithinSkew 0 x.toObservedRun) :
+    ∀ i p r, x.lbl i = .tick p → (x.cfg i).clock p = some r → r = timeOf x.lbl i := by
+  intro i p r htick hr
+  refine le_antisymm ?_ ?_
+  · obtain ⟨j, hj, hl⟩ := exists_setClock_of_clock x p r i hr
+    exact le_timeOf x.lbl hj hl
+  · refine timeOf_le x.lbl r i fun j hj q t hl => ?_
+    have h1 : (t : ℝ) - 0 ≤ x.stamp (j + 1) := (hclock j q t hl).1
+    have h2 : x.stamp (i + 1) ≤ (r : ℝ) + 0 := hacts i p r (.inl htick) hr
+    have h3 : x.stamp (j + 1) ≤ x.stamp (i + 1) := x.stamp_mono (Nat.succ_le_succ (Nat.le_of_lt hj))
+    have : (t : ℝ) ≤ (r : ℝ) := by linarith
+    exact_mod_cast this
+
+
+end EthLib.Consensus.Models.Network

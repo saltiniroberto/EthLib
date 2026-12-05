@@ -15,7 +15,6 @@ import-all EthLib.Cryptography.Proofs.Bls.Compress Init.Data.Nat.Fold
 import-all EthLib.Cryptography.Proofs.Bls.G2Compress Init.Data.Nat.Fold
 # The closed infinity check of G2 also reduces the derived equality of `Except`.
 import-all EthLib.Cryptography.Proofs.Bls.G2Compress Batteries.Data.Except
-# The nodes of the rsts framework are definitions only, so the module states no refinement theorem yet.
-# The map from the framework's runs to the network model comes next, with its refinement theorems.
-# The module is then a refinement module in coverage/kinds.toml, and this entry goes.
+# The nodes of the rsts framework are definitions only, so the module states no refinement theorem.
+# The theorems over the framework's runs are in the modules that import the map, which kinds.toml lists.
 model EthLib.Consensus.Proofs.ForkChoice.RstsNodes EthLib.Consensus.Proofs.Models.Network.Rsts
