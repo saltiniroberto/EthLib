@@ -165,6 +165,7 @@ public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectQuorum
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectSigned
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectStore
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectTime
+public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectTransport
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectViews
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectWindows
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDuties
