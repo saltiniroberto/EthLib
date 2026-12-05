@@ -57,6 +57,7 @@ refinement = [
   "EthLib.Consensus.Proofs.ForkChoice.RstsDirectSigned",
   # The conditions and the middle layer of the fast confirmation rule, on rsts runs, on own clocks.
   "EthLib.Consensus.Proofs.ForkChoice.RstsDirectMiddle",
+  "EthLib.Consensus.Proofs.ForkChoice.RstsDirectQuorum",
   "EthLib.Consensus.Proofs.ForkChoice.RstsDirectWindows",
   # The justification and finality of the state transition against Casper FFG and the stake.
   "EthLib.Consensus.Proofs.Transition.FfgFinality",
