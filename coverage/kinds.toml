@@ -81,6 +81,8 @@ refinement = [
   "EthLib.Consensus.Proofs.ForkChoice.RstsDirectRootDuties",
   "EthLib.Consensus.Proofs.ForkChoice.RstsDirectLateRoots",
   "EthLib.Consensus.Proofs.ForkChoice.RstsDirectRootSources",
+  "EthLib.Consensus.Proofs.ForkChoice.RstsDirectHonestHeads",
+  "EthLib.Consensus.Proofs.ForkChoice.RstsDirectCallSteps",
   # The justification and finality of the state transition against Casper FFG and the stake.
   "EthLib.Consensus.Proofs.Transition.FfgFinality",
   "EthLib.Consensus.Proofs.Transition.FfgFinalityChain",

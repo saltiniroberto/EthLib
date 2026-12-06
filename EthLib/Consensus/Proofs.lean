@@ -159,6 +159,7 @@ public import EthLib.Consensus.Proofs.ForkChoice.Reachable
 public import EthLib.Consensus.Proofs.ForkChoice.RealizedJustification
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectBlockDelivery
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectCallRuns
+public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectCallSteps
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectCalls
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectCheckpoints
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectClock
@@ -169,6 +170,7 @@ public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectDuties
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectDutyVotes
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectHistorical
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectHistoricalReads
+public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectHonestHeads
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectLateRoots
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectMiddle
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectObligations
