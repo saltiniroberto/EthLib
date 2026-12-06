@@ -70,6 +70,8 @@ refinement = [
   "EthLib.Consensus.Proofs.ForkChoice.RstsDirectReads",
   "EthLib.Consensus.Proofs.ForkChoice.RstsDirectSigners",
   "EthLib.Consensus.Proofs.ForkChoice.RstsDirectCallRuns",
+  # The delivery of honest sends and of relayed blocks and envelopes, and its users, on rsts runs.
+  "EthLib.Consensus.Proofs.ForkChoice.RstsDirectDelivery",
   # The justification and finality of the state transition against Casper FFG and the stake.
   "EthLib.Consensus.Proofs.Transition.FfgFinality",
   "EthLib.Consensus.Proofs.Transition.FfgFinalityChain",

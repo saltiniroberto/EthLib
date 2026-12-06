@@ -162,6 +162,7 @@ public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectCalls
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectClock
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectConfirmed
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectConsistency
+public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectDelivery
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectDuties
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectDutyVotes
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectHistorical
