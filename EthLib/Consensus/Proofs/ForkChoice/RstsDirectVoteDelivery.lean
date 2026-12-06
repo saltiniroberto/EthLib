@@ -14,6 +14,8 @@ The vote's tick and the receiver's tick are read at their real times, a delay ap
 
 The receiver is read at its ticks, after its restarts by the catch-up bound.
 
+Its state and clock are read right after each of those ticks.
+
 A voter honest at the last step read is honest at every earlier one, as corruption is permanent.
 -/
 
@@ -55,10 +57,10 @@ theorem VoteAt.recorded_at_slot_direct
         .ok withTarget →
       withTarget.checkpointState attestation.data.target = .ok targetState →
       checkAttestationCommittees targetState attestation = .ok ())
-    -- The receiver is read at a tick, after its restarts by the catch-up bound.
+    -- The receiver is read right after a tick, after its restarts by the catch-up bound.
     (acts : x.lbl arrival = .tick w) (restarts : RestartsBefore x 0 ΔW arrival w)
-    {lw : Local _ _ _} (receiverKnown : (x.cfg arrival).nodes w = some lw) {ta : ℕ}
-    (receiverClock : (x.cfg arrival).clock w = some ta)
+    {lw : Local _ _ _} (receiverKnown : (x.cfg (arrival + 1)).nodes w = some lw) {ta : ℕ}
+    (receiverClock : (x.cfg (arrival + 1)).clock w = some ta)
     (currentOk : lw.st.state.getCurrentSlot config = .ok current)
     (recent : attestation.data.target.epoch = computeEpochAtSlot preset current ∨
       attestation.data.target.epoch = saturatingSub (computeEpochAtSlot preset current) 1)
@@ -67,9 +69,11 @@ theorem VoteAt.recorded_at_slot_direct
     (upToDate : UpToDate config checks sources ta lw.st.view lw.st.state)
     (counted : v ∉ lw.st.state.equivocatingIndices)
     -- The later step is a tick of the receiver too, after its restarts by the catch-up bound.
+    --
+    -- The receiver is read right after that tick too.
     (later : arrival ≤ endpoint) (endpointActs : x.lbl endpoint = .tick w)
     (endpointRestarts : RestartsBefore x 0 ΔW endpoint w) {le : Local _ _ _}
-    (endpointKnown : (x.cfg endpoint).nodes w = some le) (arrivalBound : ta ≤ last)
+    (endpointKnown : (x.cfg (endpoint + 1)).nodes w = some le) (arrivalBound : ta ≤ last)
     {voted : BeaconBlock preset fork}
     (votedKnown : lw.st.state.blocks[attestation.data.beaconBlockRoot]? = some voted)
     (notFuture : voted.slot ≤ attestation.data.slot)
@@ -82,8 +86,11 @@ theorem VoteAt.recorded_at_slot_direct
   have late₀ : max (x.stamp (n + 1)) ((0 : ℕ) : ℝ) + (ΔR + Δ) ≤ x.stamp (arrival + 1) := by
     rw [Nat.cast_zero]
     exact late
+  have receiverClock₀ : (x.cfg arrival).clock w = some ta :=
+    ((x.step_at arrival).clock_eq (by rw [acts]; intro _; simp) (by rw [acts]; simp)).symm.trans
+      receiverClock
   have nBound : deadline ≤ last := (clock_le_of_stamp_le x hclock hacts vote.atTime acts
-    receiverClock (stamp_le_of_late x (Nat.le_succ n) late₀)).trans arrivalBound
+    receiverClock₀ (stamp_le_of_late x (Nat.le_succ n) late₀)).trans arrivalBound
   have voteLate : max (x.stamp (n + 1)) 0 + Δ ≤ x.stamp (arrival + 1) := by
     have : (0 : ℝ) ≤ ΔR := by positivity
     linarith
@@ -133,18 +140,20 @@ theorem VoteAt.recorded_at_next_slot_direct
       checkAttestationCommittees targetState attestation = .ok ())
     (dataSlot : attestation.data.slot = slot)
     (nextOk : addChecked slot 1 = .ok next)
-    -- The receiver is read at a tick, after its restarts by the catch-up bound.
+    -- The receiver is read right after a tick, after its restarts by the catch-up bound.
     (acts : x.lbl arrival = .tick w) (restarts : RestartsBefore x 0 ΔW arrival w)
-    {lw : Local _ _ _} (receiverKnown : (x.cfg arrival).nodes w = some lw) {ta : ℕ}
-    (receiverClock : (x.cfg arrival).clock w = some ta)
+    {lw : Local _ _ _} (receiverKnown : (x.cfg (arrival + 1)).nodes w = some lw) {ta : ℕ}
+    (receiverClock : (x.cfg (arrival + 1)).clock w = some ta)
     (currentOk : lw.st.state.getCurrentSlot config = .ok next)
     (late : max (x.stamp (n + 1)) 0 + (ΔR + Δ) ≤ x.stamp (arrival + 1))
     (upToDate : UpToDate config checks sources ta lw.st.view lw.st.state)
     (counted : v ∉ lw.st.state.equivocatingIndices)
     -- The later step is a tick of the receiver too, after its restarts by the catch-up bound.
+    --
+    -- The receiver is read right after that tick too.
     (later : arrival ≤ endpoint) (endpointActs : x.lbl endpoint = .tick w)
     (endpointRestarts : RestartsBefore x 0 ΔW endpoint w) {le : Local _ _ _}
-    (endpointKnown : (x.cfg endpoint).nodes w = some le) (arrivalBound : ta ≤ last)
+    (endpointKnown : (x.cfg (endpoint + 1)).nodes w = some le) (arrivalBound : ta ≤ last)
     {voted : BeaconBlock preset fork}
     (votedKnown : lw.st.state.blocks[attestation.data.beaconBlockRoot]? = some voted)
     (notFuture : voted.slot ≤ slot)
@@ -172,11 +181,11 @@ theorem VoteAt.recorded_at_next_slot_direct
 open Framework.RealStsMulticastMultisetLog in
 /-- Later, a receiver's latest message for a duty's validator is a vote from the duty slot or later.
 
-The receiver is up to date at a tick in a slot past the duty slot, a delay after the vote's tick.
+The receiver is up to date right after a tick a delay after the vote, in a slot past the duty slot.
 
 The epoch of that slot is the duty's epoch or the one after it.
 
-At each later tick `k` this floor holds, or honest stores up to its reading collide. -/
+Right after each later tick `k` this floor holds, or honest stores up to its reading collide. -/
 theorem VoteAt.latest_signed_at_slot_direct
     {x : Exec (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs
       anchor)} {Δ ΔW ΔR : ℕ} (pos : 0 < Δ) (delivery : Delivery x 0 Δ ΔW)
@@ -200,10 +209,10 @@ theorem VoteAt.latest_signed_at_slot_direct
     -- No block with a zero state root is in the voter's store.
     (nonzero : ∀ (r : Root) (b : BeaconBlock preset fork), l.st.state.blocks[r]? = some b →
       b.stateRoot ≠ Vector.replicate 32 0)
-    -- The receiver is read at a tick `j`, after its restarts by the catch-up bound.
+    -- The receiver is read right after a tick `j`, after its restarts by the catch-up bound.
     {j : ℕ} (acts : x.lbl j = .tick w) (restarts : RestartsBefore x 0 ΔW j w)
-    {lj : Local _ _ _} (receiverKnown : (x.cfg j).nodes w = some lj) {tj : ℕ}
-    (receiverClock : (x.cfg j).clock w = some tj)
+    {lj : Local _ _ _} (receiverKnown : (x.cfg (j + 1)).nodes w = some lj) {tj : ℕ}
+    (receiverClock : (x.cfg (j + 1)).clock w = some tj)
     (fixed : UpToDate config checks sources tj lj.st.view lj.st.state)
     (current : lj.st.state.getCurrentSlot config = .ok curr)
     -- The receiver's slot is past the duty slot, with the target epoch current or previous.
@@ -212,9 +221,11 @@ theorem VoteAt.latest_signed_at_slot_direct
       computeEpochAtSlot preset s = saturatingSub (computeEpochAtSlot preset curr) 1)
     (late : max (x.stamp (n + 1)) 0 + (ΔR + Δ) ≤ x.stamp (j + 1))
     -- The later step `k` is a tick of the receiver too, after its restarts by the catch-up bound.
+    --
+    -- The receiver is read right after that tick too.
     (later : j ≤ k) (laterActs : x.lbl k = .tick w) (laterRestarts : RestartsBefore x 0 ΔW k w)
-    {lk : Local _ _ _} (laterKnown : (x.cfg k).nodes w = some lk)
-    (laterClock : (x.cfg k).clock w = some tk)
+    {lk : Local _ _ _} (laterKnown : (x.cfg (k + 1)).nodes w = some lk)
+    (laterClock : (x.cfg (k + 1)).clock w = some tk)
     -- The voter is not corrupted at that step, so at no earlier one.
     (honest : v ∉ (x.cfg k).adv)
     -- The voter's store reads the receiver's held finalized checkpoint at the vote's block root.
@@ -227,10 +238,18 @@ theorem VoteAt.latest_signed_at_slot_direct
   have late₀ : max (x.stamp (n + 1)) ((0 : ℕ) : ℝ) + (ΔR + Δ) ≤ x.stamp (j + 1) := by
     rw [Nat.cast_zero]
     exact late
-  have jBound : tj ≤ tk := own_clock_mono x receiverClock laterClock later
+  have jBound : tj ≤ tk := own_clock_mono x receiverClock laterClock (Nat.succ_le_succ later)
   -- The voter's reading at its tick is at most the receiver's reading at its tick.
-  have nBound : d ≤ tk := (clock_le_of_stamp_le x hclock hacts vote.atTime acts receiverClock
+  have receiverClock₀ : (x.cfg j).clock w = some tj :=
+    ((x.step_at j).clock_eq (by rw [acts]; intro _; simp) (by rw [acts]; simp)).symm.trans
+      receiverClock
+  have nBound : d ≤ tk := (clock_le_of_stamp_le x hclock hacts vote.atTime acts receiverClock₀
     (stamp_le_of_late x (Nat.le_succ n) late₀)).trans jBound
+  -- The voter is not corrupted right after the later tick, which corrupts no one.
+  have honestAfter : v ∉ (x.cfg (k + 1)).adv := by
+    have kept : (x.cfg (k + 1)).adv = (x.cfg k).adv :=
+      (x.step_at k).adv_eq (by rw [laterActs]; intro _; simp)
+    rwa [kept]
   rcases blocksAgree_or_collision_direct x tk with agree | collision
   swap
   · exact .inr collision
@@ -238,7 +257,7 @@ theorem VoteAt.latest_signed_at_slot_direct
   -- The voter holds the anchor block, so its state root is not zero.
   obtain ⟨_, -, anchorHeld⟩ := (forward n v l vote.known).1.reachable.anchor_known
   -- So the receiver holds the block of its finalized checkpoint.
-  have known := (forward j w lj receiverKnown).1.reachable.finalized_known sound
+  have known := (forward (j + 1) w lj receiverKnown).1.reachable.finalized_known sound
     (UInt64.le_of_eq anchorSlot) positive window (nonzero _ _ anchorHeld)
   -- The duty vote names a block that its voter holds, at the duty slot or earlier.
   obtain ⟨dataSlot, dataEpoch, head, headBlock, -, headKnown, dataRoot, notFuture⟩ :=
@@ -257,14 +276,15 @@ theorem VoteAt.latest_signed_at_slot_direct
   have targetAbove := (forward n v l vote.known).1.reachable.anchorSlot_le
     (UInt64.le_of_eq anchorSlot) targetKnown
   have receiverRead := Store.getCheckpointBlock_of_same_blocks
-    (forward j w lj receiverKnown).1.reachable
-    (agree v w n j l lj d tj vote.known vote.atTime nBound receiverKnown receiverClock jBound)
+    (forward (j + 1) w lj receiverKnown).1.reachable
+    (agree v w n (j + 1) l lj d tj vote.known vote.atTime nBound receiverKnown receiverClock
+      jBound)
     targetBoundaryOk (UInt64.le_trans targetAbove targetLe) ⟨headBlock, votedKnown⟩ targetRead
   -- No honest store counts an honest validator as an equivocator.
   have anchorEmpty := Store.getForkchoiceStore_equivocatingIndices anchored
   have counted : v ∉ lj.st.state.equivocatingIndices := fun member =>
-    honest (x.adv_mono later (equivocatingIndices_honest_direct x unforgeable noCut slots
-      (fun _ => by simp [anchorEmpty]) j receiverKnown v member))
+    honestAfter (x.adv_mono (Nat.succ_le_succ later) (equivocatingIndices_honest_direct x
+      unforgeable noCut slots (fun _ => by simp [anchorEmpty]) (j + 1) receiverKnown v member))
   rcases vote.recorded_at_slot_direct pos delivery hclock hacts relays
       (fun _ => UInt64.le_of_eq anchorSlot) anchored committees acts restarts receiverKnown
       receiverClock current (by rw [dataEpoch]; exact recent) (by rw [dataSlot]; exact past) late
@@ -278,15 +298,15 @@ theorem VoteAt.latest_signed_at_slot_direct
     exists_signed_origin_of_latestMessages_direct x anchored laterKnown latestOk
   subst originEq
   exact .inl ⟨origin, m, seen, originSigned, latestOk, vote.slot_le_of_latest_rank_direct
-    unforgeable noCut slots anchored dataSlot dataEpoch laterKnown honest latestOk rank seen
+    unforgeable noCut slots anchored dataSlot dataEpoch laterKnown honestAfter latestOk rank seen
     originSigned rfl⟩
 
 open Framework.RealStsMulticastMultisetLog in
 /-- Later, a receiver's latest message for a duty's validator is a vote from the duty slot or later.
 
-The receiver is up to date at a tick in the next slot, a delay after the vote's tick.
+The receiver is up to date right after a tick in the next slot, a delay after the vote's tick.
 
-At each later tick `k` this floor holds, or honest stores up to its reading collide. -/
+Right after each later tick `k` this floor holds, or honest stores up to its reading collide. -/
 theorem VoteAt.latest_signed_at_next_slot_direct
     {x : Exec (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs
       anchor)} {Δ ΔW ΔR : ℕ} (pos : 0 < Δ) (delivery : Delivery x 0 Δ ΔW)
@@ -311,17 +331,19 @@ theorem VoteAt.latest_signed_at_next_slot_direct
     -- No block with a zero state root is in the voter's store.
     (nonzero : ∀ (r : Root) (b : BeaconBlock preset fork), l.st.state.blocks[r]? = some b →
       b.stateRoot ≠ Vector.replicate 32 0)
-    -- The receiver is read at a tick `j`, after its restarts by the catch-up bound.
+    -- The receiver is read right after a tick `j`, after its restarts by the catch-up bound.
     {j : ℕ} (acts : x.lbl j = .tick w) (restarts : RestartsBefore x 0 ΔW j w)
-    {lj : Local _ _ _} (receiverKnown : (x.cfg j).nodes w = some lj) {tj : ℕ}
-    (receiverClock : (x.cfg j).clock w = some tj)
+    {lj : Local _ _ _} (receiverKnown : (x.cfg (j + 1)).nodes w = some lj) {tj : ℕ}
+    (receiverClock : (x.cfg (j + 1)).clock w = some tj)
     (fixed : UpToDate config checks sources tj lj.st.view lj.st.state)
     (current : lj.st.state.getCurrentSlot config = .ok next)
     (late : max (x.stamp (n + 1)) 0 + (ΔR + Δ) ≤ x.stamp (j + 1))
     -- The later step `k` is a tick of the receiver too, after its restarts by the catch-up bound.
+    --
+    -- The receiver is read right after that tick too.
     (later : j ≤ k) (laterActs : x.lbl k = .tick w) (laterRestarts : RestartsBefore x 0 ΔW k w)
-    {lk : Local _ _ _} (laterKnown : (x.cfg k).nodes w = some lk)
-    (laterClock : (x.cfg k).clock w = some tk)
+    {lk : Local _ _ _} (laterKnown : (x.cfg (k + 1)).nodes w = some lk)
+    (laterClock : (x.cfg (k + 1)).clock w = some tk)
     -- The voter is not corrupted at that step, so at no earlier one.
     (honest : v ∉ (x.cfg k).adv)
     -- The voter's store reads the receiver's held finalized checkpoint at the vote's block root.
@@ -344,13 +366,13 @@ theorem VoteAt.latest_signed_at_next_slot_direct
 /-! ## The latest vote of an honest duty, in the window of its epoch -/
 
 open Framework.RealStsMulticastMultisetLog in
-/-- From an up-to-date tick in the two-epoch window, a receiver's latest message holds the vote.
+/-- Up to date right after a tick in the two-epoch window, a receiver's latest message has the vote.
 
 The duty is asked of a voter that came online by its deadline and is up where its clock reads it.
 
 The receiver's tick `j` is past the duty slot, a delay after the deadline on the receiver's clock.
 
-At each later tick `k` this floor holds, or honest stores up to its reading collide. -/
+Right after each later tick `k` this floor holds, or honest stores up to its reading collide. -/
 theorem latest_signed_in_window_direct
     {x : Exec (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs
       anchor)} {Δ ΔW ΔR : ℕ} (pos : 0 < Δ) (delivery : Delivery x 0 Δ ΔW)
@@ -374,10 +396,10 @@ theorem latest_signed_in_window_direct
     {following : UInt64}
     (followingOk : computeTimeAtSlotMs config genesisTimeMs next = .ok following)
     (fits : DelayFits fork config genesisTimeMs (ΔR + Δ))
-    -- The receiver is read at a tick `j`, after its restarts by the catch-up bound.
+    -- The receiver is read right after a tick `j`, after its restarts by the catch-up bound.
     {j : ℕ} (acts : x.lbl j = .tick w) (restarts : RestartsBefore x 0 ΔW j w)
-    {lj : Local _ _ _} (receiverKnown : (x.cfg j).nodes w = some lj) {tj : ℕ}
-    (receiverClock : (x.cfg j).clock w = some tj)
+    {lj : Local _ _ _} (receiverKnown : (x.cfg (j + 1)).nodes w = some lj) {tj : ℕ}
+    (receiverClock : (x.cfg (j + 1)).clock w = some tj)
     (fixed : UpToDate config checks sources tj lj.st.view lj.st.state)
     {curr : Slot} (atSlot : lj.st.state.getCurrentSlot config = .ok curr)
     (past : s < curr)
@@ -386,12 +408,14 @@ theorem latest_signed_in_window_direct
     -- The receiver's clock reads at least the deadline plus the delay.
     (late : d + (ΔR + Δ) ≤ tj)
     -- The later step `k` is a tick of the receiver too, after its restarts by the catch-up bound.
+    --
+    -- The receiver is read right after that tick too.
     (later : j ≤ k) (laterActs : x.lbl k = .tick w) (laterRestarts : RestartsBefore x 0 ΔW k w)
-    {lk : Local _ _ _} (laterKnown : (x.cfg k).nodes w = some lk)
-    (laterClock : (x.cfg k).clock w = some tk)
+    {lk : Local _ _ _} (laterKnown : (x.cfg (k + 1)).nodes w = some lk)
+    (laterClock : (x.cfg (k + 1)).clock w = some tk)
     -- The voter is not corrupted at that step, so at no earlier one.
     (honest : v ∉ (x.cfg k).adv)
-    -- Each duty vote's voter reads the receiver's held finalized checkpoint at its tick `j`.
+    -- Each duty vote's voter reads the finalized checkpoint the receiver holds after its tick `j`.
     (compat : ∀ n (l : Local _ _ _) a i, VoteAt x v s c d n l a i →
       l.st.state.getCheckpointBlock (Attestation.data a).beaconBlockRoot
         lj.st.state.finalizedCheckpoint.epoch = .ok lj.st.state.finalizedCheckpoint.root)
@@ -413,8 +437,11 @@ theorem latest_signed_in_window_direct
   have inSlot := fits.due_lt_slot nextOk startOk followingOk dueOk
   -- The bound on the receiver's clock gives it in real time, from the vote's tick at the deadline.
   have lateReal : max (x.stamp (n + 1)) 0 + (ΔR + Δ) ≤ x.stamp (j + 1) := by
+    have receiverClock₀ : (x.cfg j).clock w = some tj :=
+      ((x.step_at j).clock_eq (by rw [acts]; intro _; simp) (by rw [acts]; simp)).symm.trans
+        receiverClock
     have converted := deadline_le_of_clocks x hclock hacts (GST := 0) (Δ := ΔR + Δ) vote.atTime
-      vote.tick receiverClock (by simpa using late)
+      vote.tick receiverClock₀ (by simpa using late)
     push_cast at converted
     exact converted
   exact vote.latest_signed_at_slot_direct pos delivery hclock hacts relays unforgeable noCut slots

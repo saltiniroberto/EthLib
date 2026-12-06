@@ -17,6 +17,8 @@ So the receiver's justified epoch is at least the holder's checkpoint epochs.
 The holder's step and the receiver's step are read at their real times, a delay apart.
 
 The receiver is read at its ticks, after its restarts by the catch-up bound.
+
+Its state and clock are read right after each of those ticks.
 -/
 
 @[expose] public section
@@ -52,15 +54,17 @@ private theorem blocks_or_justified_covers_direct
         li.st.state.finalizedCheckpoint.epoch = .ok li.st.state.finalizedCheckpoint.root)
     {v w : ValidatorIndex} {n arrival endpoint : ℕ} {lv la le : Local _ _ _}
     (senderKnown : (x.cfg n).nodes v = some lv)
-    -- The receiver is read at a tick, after its restarts by the catch-up bound.
+    -- The receiver is read right after a tick, after its restarts by the catch-up bound.
     (acts : x.lbl arrival = .tick w) (restarts : RestartsBefore x 0 ΔW arrival w)
-    (arrivalKnown : (x.cfg arrival).nodes w = some la) {ta : ℕ}
-    (arrivalClock : (x.cfg arrival).clock w = some ta)
+    (arrivalKnown : (x.cfg (arrival + 1)).nodes w = some la) {ta : ℕ}
+    (arrivalClock : (x.cfg (arrival + 1)).clock w = some ta)
     -- The later step is a tick of the receiver too, after its restarts by the catch-up bound.
+    --
+    -- The receiver is read right after that tick too.
     (later : arrival ≤ endpoint) (_endpointActs : x.lbl endpoint = .tick w)
     (_endpointRestarts : RestartsBefore x 0 ΔW endpoint w)
-    (endpointKnown : (x.cfg endpoint).nodes w = some le) {te : ℕ}
-    (endpointClock : (x.cfg endpoint).clock w = some te) (bounded : te ≤ last)
+    (endpointKnown : (x.cfg (endpoint + 1)).nodes w = some le) {te : ℕ}
+    (endpointClock : (x.cfg (endpoint + 1)).clock w = some te) (bounded : te ≤ last)
     (late : max (x.stamp (n + 1)) 0 + (ΔR + Δ) ≤ x.stamp (arrival + 1))
     (upToDate : UpToDate config checks sources ta la.st.view la.st.state)
     {head : ForkChoiceNode} {root : Root} {headBlock rootBlock : BeaconBlock preset fork}
@@ -94,9 +98,13 @@ private theorem blocks_or_justified_covers_direct
   rcases blocksAgree_or_collision_direct x last with agree | collision
   swap
   · exact .inr collision
-  have arrivalBound : ta ≤ last := (own_clock_mono x arrivalClock endpointClock later).trans bounded
-  have finalRead := chain w arrival arrival la la ta le_rfl arrivalKnown arrivalKnown arrivalClock
-    arrivalBound
+  have arrivalBound : ta ≤ last :=
+    (own_clock_mono x arrivalClock endpointClock (Nat.succ_le_succ later)).trans bounded
+  have arrivalClock₀ : (x.cfg arrival).clock w = some ta :=
+    ((x.step_at arrival).clock_eq (by rw [acts]; intro _; simp) (by rw [acts]; simp)).symm.trans
+      arrivalClock
+  have finalRead := chain w (arrival + 1) (arrival + 1) la la ta le_rfl arrivalKnown arrivalKnown
+    arrivalClock arrivalBound
   obtain ⟨_, finalized, _, finalizedKnown, _, _⟩ :=
     Store.isAncestor_of_getCheckpointBlock finalRead
   -- The voter's head fits the finalized checkpoint, or the checkpoint descends from the root.
@@ -115,7 +123,7 @@ private theorem blocks_or_justified_covers_direct
       · exact headFits
       have aboveAnchor : anchorBlock.slot ≤ boundary := by
         obtain ⟨_, _, _, _, _, initial, _, _⟩ := getForkchoiceStore_anchor anchored
-        obtain ⟨m₀, le₀, l₀, firstKnown, first⟩ := exists_start_of_nodes x arrival w la
+        obtain ⟨m₀, le₀, l₀, firstKnown, first⟩ := exists_start_of_nodes x (arrival + 1) w la
           arrivalKnown
         have epochs := (checkpointsAdvance_of_le_direct x w le₀ firstKnown arrivalKnown).2.epoch_le
         simp only [first, initial] at epochs
@@ -130,9 +138,9 @@ private theorem blocks_or_justified_covers_direct
       -- The holder's reading at its step is at most the receiver's at its tick, then at the end.
       obtain ⟨tn, senderClock⟩ := clock_of_known x (q := v) (i := n) (by rw [senderKnown]; simp)
       have nBound : tn ≤ last := ((clock_le_of_stamp_le x hclock hacts senderClock acts
-        arrivalClock (stamp_le_of_late x (Nat.le_succ n) late₀)).trans arrivalBound)
+        arrivalClock₀ (stamp_le_of_late x (Nat.le_succ n) late₀)).trans arrivalBound)
       have sourceCheckpoint := Store.getCheckpointBlock_of_same_blocks sourceReached
-        (agree w v endpoint n le lv te tn endpointKnown endpointClock bounded senderKnown
+        (agree w v (endpoint + 1) n le lv te tn endpointKnown endpointClock bounded senderKnown
           senderClock nBound) boundaryOk aboveAnchor ⟨rootBlock, sourceKnown⟩ checkpoint
       exact Store.getCheckpointBlock_of_isAncestor sourceKnown
         supports boundaryOk belowRoot sourceCheckpoint
@@ -144,8 +152,8 @@ private theorem blocks_or_justified_covers_direct
     · exact .inr collision
   · have covered := compatible.resolve_left fits
     refine .inl (.inr ⟨?_, fits⟩)
-    have checkpoint := chain w arrival endpoint la le te later arrivalKnown endpointKnown
-      endpointClock bounded
+    have checkpoint := chain w (arrival + 1) (endpoint + 1) la le te (Nat.succ_le_succ later)
+      arrivalKnown endpointKnown endpointClock bounded
     obtain ⟨_, finalized, _, held, _, descends⟩ :=
       Store.isAncestor_of_getCheckpointBlock checkpoint
     exact Store.isAncestor_trans held known descends covered
@@ -177,10 +185,10 @@ theorem carrier_delivered_direct
     (senderKnown : (x.cfg m).nodes u = some lu) {tm : ℕ}
     (senderClock : (x.cfg m).clock u = some tm) (mBound : tm ≤ last)
     (late : max (x.stamp (m + 1)) 0 + (ΔR + Δ) ≤ x.stamp (k + 1))
-    -- The receiver is read at a tick, after its restarts by the catch-up bound.
+    -- The receiver is read right after a tick, after its restarts by the catch-up bound.
     (acts : x.lbl k = .tick w) (restarts : RestartsBefore x 0 ΔW k w)
-    (receiverKnown : (x.cfg k).nodes w = some lw) {tk : ℕ}
-    (receiverClock : (x.cfg k).clock w = some tk) (bounded : tk ≤ last)
+    (receiverKnown : (x.cfg (k + 1)).nodes w = some lw) {tk : ℕ}
+    (receiverClock : (x.cfg (k + 1)).clock w = some tk) (bounded : tk ≤ last)
     (upToDate : UpToDate config checks sources tk lw.st.view lw.st.state)
     {root : Root} {block : BeaconBlock preset fork} {state : BeaconState preset fork}
     (known : lu.st.state.blocks[root]? = some block)
@@ -191,7 +199,7 @@ theorem carrier_delivered_direct
   have late₀ : max (x.stamp (m + 1)) ((0 : ℕ) : ℝ) + (ΔR + Δ) ≤ x.stamp (k + 1) := by
     rw [Nat.cast_zero]
     exact late
-  have reachedW := (reachable_direct x (fun _ => Store.Reachable.anchor anchored) k w lw
+  have reachedW := (reachable_direct x (fun _ => Store.Reachable.anchor anchored) (k + 1) w lw
     receiverKnown).1
   -- The receiver holds its finalized block, as the anchor state's root is not zero.
   have finalizedKnown := reachedW.finalized_known sound (UInt64.le_of_eq anchorSlot) positive
@@ -203,7 +211,7 @@ theorem carrier_delivered_direct
   · -- The receiver's state for the block is the holder's.
     obtain ⟨post, postFound, -, -⟩ := reachedW.blockStatesFromParents held
     have same := blockStates_eq_direct x anchored rfl rfl senderKnown receiverKnown
-      (agree u w m k lu lw tm tk senderKnown senderClock mBound receiverKnown receiverClock
+      (agree u w m (k + 1) lu lw tm tk senderKnown senderClock mBound receiverKnown receiverClock
         bounded) stored postFound
     subst post
     exact ⟨held, postFound⟩
@@ -231,10 +239,10 @@ private theorem held_epoch_le_justified_of_late_direct
     {u w : ValidatorIndex} {m k : ℕ} {lu lw : Local _ _ _}
     (senderKnown : (x.cfg m).nodes u = some lu)
     (late : max (x.stamp (m + 1)) 0 + (ΔR + Δ) ≤ x.stamp (k + 1))
-    -- The receiver is read at a tick, after its restarts by the catch-up bound.
+    -- The receiver is read right after a tick, after its restarts by the catch-up bound.
     (acts : x.lbl k = .tick w) (restarts : RestartsBefore x 0 ΔW k w)
-    (receiverKnown : (x.cfg k).nodes w = some lw) {tk : ℕ}
-    (receiverClock : (x.cfg k).clock w = some tk) (bounded : tk ≤ last)
+    (receiverKnown : (x.cfg (k + 1)).nodes w = some lw) {tk : ℕ}
+    (receiverClock : (x.cfg (k + 1)).clock w = some tk) (bounded : tk ≤ last)
     (upToDate : UpToDate config checks sources tk lw.st.view lw.st.state)
     {receiverSlot : Slot}
     (receiverSlotOk : lw.st.state.getCurrentSlot config = .ok receiverSlot)
@@ -264,10 +272,13 @@ private theorem held_epoch_le_justified_of_late_direct
     exact late
   have forward := forwardReachable_direct x (fun _ => Store.ForwardReachable.anchor anchored)
   have reachedU := (forward m u lu senderKnown).1.reachable
-  have reachedW := (forward k w lw receiverKnown).1.reachable
+  have reachedW := (forward (k + 1) w lw receiverKnown).1.reachable
   -- The holder's reading at its step is at most the receiver's at its tick.
+  have receiverClock₀ : (x.cfg k).clock w = some tk :=
+    ((x.step_at k).clock_eq (by rw [acts]; intro _; simp) (by rw [acts]; simp)).symm.trans
+      receiverClock
   obtain ⟨tm, senderClock⟩ := clock_of_known x (q := u) (i := m) (by rw [senderKnown]; simp)
-  have mBound : tm ≤ last := (clock_le_of_stamp_le x hclock hacts senderClock acts receiverClock
+  have mBound : tm ≤ last := (clock_le_of_stamp_le x hclock hacts senderClock acts receiverClock₀
     (stamp_le_of_late x (Nat.le_succ m) late₀)).trans bounded
   have aligned : anchorBlock.slot ≤ anchorState.slot := UInt64.le_of_eq anchorSlot
   -- The receiver may have finalized the epoch already.
@@ -304,7 +315,7 @@ private theorem held_epoch_le_justified_of_late_direct
       (.inr ⟨pulled, run, by simp [same]⟩) later).resolve_right notZero
     obtain ⟨blockHeld, stateHeld⟩ := carry known stored read.1
     rw [same]
-    exact (forward k w lw receiverKnown).1.justified_le_of_pulledUp sound positive slots
+    exact (forward (k + 1) w lw receiverKnown).1.justified_le_of_pulledUp sound positive slots
       receiverSlotOk blockHeld stateHeld run earlier
 
 open Framework.RealStsMulticastMultisetLog in
@@ -337,10 +348,10 @@ private theorem finalized_epoch_le_justified_of_late_direct
     {u w : ValidatorIndex} {n k : ℕ} {lu lw : Local _ _ _}
     (senderKnown : (x.cfg n).nodes u = some lu)
     (late : max (x.stamp (n + 1)) 0 + (ΔR + Δ) ≤ x.stamp (k + 1))
-    -- The receiver is read at a tick, after its restarts by the catch-up bound.
+    -- The receiver is read right after a tick, after its restarts by the catch-up bound.
     (acts : x.lbl k = .tick w) (restarts : RestartsBefore x 0 ΔW k w)
-    (receiverKnown : (x.cfg k).nodes w = some lw) {tk : ℕ}
-    (receiverClock : (x.cfg k).clock w = some tk) (bounded : tk ≤ last)
+    (receiverKnown : (x.cfg (k + 1)).nodes w = some lw) {tk : ℕ}
+    (receiverClock : (x.cfg (k + 1)).clock w = some tk) (bounded : tk ≤ last)
     (upToDate : UpToDate config checks sources tk lw.st.view lw.st.state) :
     lu.st.state.finalizedCheckpoint.epoch ≤ lw.st.state.justifiedCheckpoint.epoch := by
   have late₀ : max (x.stamp (n + 1)) ((0 : ℕ) : ℝ) + (ΔR + Δ) ≤ x.stamp (k + 1) := by
@@ -348,12 +359,16 @@ private theorem finalized_epoch_le_justified_of_late_direct
     exact late
   have forward := forwardReachable_direct x (fun _ => Store.ForwardReachable.anchor anchored)
   -- The holder's reading at its step is at most the receiver's at its tick.
+  have receiverClock₀ : (x.cfg k).clock w = some tk :=
+    ((x.step_at k).clock_eq (by rw [acts]; intro _; simp) (by rw [acts]; simp)).symm.trans
+      receiverClock
   obtain ⟨tn, senderClock⟩ := clock_of_known x (q := u) (i := n) (by rw [senderKnown]; simp)
-  have nLe : tn ≤ tk := clock_le_of_stamp_le x hclock hacts senderClock acts receiverClock
+  have nLe : tn ≤ tk := clock_le_of_stamp_le x hclock hacts senderClock acts receiverClock₀
     (stamp_le_of_late x (Nat.le_succ n) late₀)
   have nBound : tn ≤ last := nLe.trans bounded
   obtain ⟨currentU, currentUOk⟩ := (forward n u lu senderKnown).1.exists_getCurrentSlot slots
-  obtain ⟨currentW, currentWOk⟩ := (forward k w lw receiverKnown).1.exists_getCurrentSlot slots
+  obtain ⟨currentW, currentWOk⟩ :=
+    (forward (k + 1) w lw receiverKnown).1.exists_getCurrentSlot slots
   -- The receiver's clock is at or after the holder's.
   have slotLe := currentSlot_le_of_time_le_direct x senderKnown receiverKnown senderClock
     receiverClock nLe upToDate currentUOk currentWOk
@@ -372,7 +387,7 @@ private theorem finalized_epoch_le_justified_of_late_direct
         UInt64.lt_of_lt_of_le earlier epochLe⟩)
   · -- The holder reads the receiver's older finalized checkpoint at its justified root.
     intro older
-    exact crossFinal w u k n lw lu tk tn receiverKnown receiverClock bounded senderKnown
+    exact crossFinal w u (k + 1) n lw lu tk tn receiverKnown receiverClock bounded senderKnown
       senderClock nBound (UInt64.le_of_lt older)
 
 open Framework.RealStsMulticastMultisetLog in
@@ -399,10 +414,10 @@ theorem unrealized_epoch_le_justified_of_late_direct
     {u w : ValidatorIndex} {m k : ℕ} {lu lw : Local _ _ _}
     (senderKnown : (x.cfg m).nodes u = some lu)
     (late : max (x.stamp (m + 1)) 0 + (ΔR + Δ) ≤ x.stamp (k + 1))
-    -- The receiver is read at a tick, after its restarts by the catch-up bound.
+    -- The receiver is read right after a tick, after its restarts by the catch-up bound.
     (acts : x.lbl k = .tick w) (restarts : RestartsBefore x 0 ΔW k w)
-    (receiverKnown : (x.cfg k).nodes w = some lw) {tk : ℕ}
-    (receiverClock : (x.cfg k).clock w = some tk) (bounded : tk ≤ last)
+    (receiverKnown : (x.cfg (k + 1)).nodes w = some lw) {tk : ℕ}
+    (receiverClock : (x.cfg (k + 1)).clock w = some tk) (bounded : tk ≤ last)
     (upToDate : UpToDate config checks sources tk lw.st.view lw.st.state)
     {senderSlot receiverSlot : Slot}
     (senderSlotOk : lu.st.state.getCurrentSlot config = .ok senderSlot)
