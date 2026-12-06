@@ -595,9 +595,7 @@ The stores are read right after ticks of their own, their clocks within the inte
 
 The signer is up and honest throughout the Byzantine bound's window, which ends at the last time.
 
-So it is not corrupted at the store's step, whose wire carries its vote.
-
-One clock is shared by all. -/
+So it is not corrupted at the store's step, whose wire carries its vote. -/
 theorem justifiedHonestlySigned_direct
     (x : Framework.RealStsMulticastMultisetLog.Exec
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
@@ -639,6 +637,8 @@ theorem justifiedHonestlySigned_direct
   classical
   intro w k l t slot tick known clock low high upToDate slotOk later
   -- The store's tick is taken at the real time of its reading, within the window.
+  --
+  -- One clock is shared by all.
   have clock₀ : (x.cfg k).clock w = some t :=
     ((x.step_at k).clock_eq (by rw [tick]; intro _; simp) (by rw [tick]; simp)).symm.trans clock
   have tickTime : x.stamp (k + 1) ≤ last := by
@@ -665,8 +665,6 @@ open Classical in
 /-- A caller margin with the window reserve has an honest supporter of the root.
 
 The reserve's honest set is the validators up and honest throughout a window that reaches the call.
-
-The call is a tick of the caller, and one clock is shared by all.
 
 That supporter is not corrupted at the caller's step, and its vote is on the wire there.
 
@@ -778,6 +776,8 @@ theorem honest_vote_of_caller_margin_direct
       rw [empty]
       rfl
   -- The call is a tick of the caller, taken at the real time of its reading, within the window.
+  --
+  -- One clock is shared by all.
   have callTime : x.stamp n ≤ time :=
     (tick_at_real_time x hclock hacts callerClock callTick).2.trans (by exact_mod_cast callerTime)
   -- Each known equivocator is corrupted at the caller's step, so outside the window's honest set.

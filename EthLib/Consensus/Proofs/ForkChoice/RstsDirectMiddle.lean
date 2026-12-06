@@ -134,9 +134,7 @@ def HonestTargetVotes
 
 /-- Each up-to-date honest store whose justified checkpoint is after an epoch has an honest signer.
 
-The stores are those read right after a tick of their own.
-
-Their own clocks read from the first time to the last.
+The stores are read right after a tick of their own, their clocks from the first time to the last.
 
 The signer is not corrupted at a step whose wire carries its vote.
 

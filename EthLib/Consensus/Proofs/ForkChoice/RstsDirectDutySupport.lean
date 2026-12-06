@@ -499,8 +499,6 @@ The receiver is read right after a tick at the epoch's end or later, up where vo
 
 The majority counts voters up and honest from the first time to the reading, up at deadlines.
 
-Each came online by the first time.
-
 Otherwise two honest stores up to the receiver's reading collide on a block. -/
 private theorem isAncestor_getHead_of_duty_epoch_core_direct
     {x : Exec (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs
@@ -681,8 +679,6 @@ open Framework.RealStsMulticastMultisetLog Classical in
 Finalized-prefix compatibility is assumed only for checkpoints up to the horizon of honest epochs.
 
 The majority counts voters up and honest from the first time to the reading, up at deadlines.
-
-Each came online by the first time.
 
 Otherwise two honest stores up to the receiver's reading collide on a block. -/
 theorem isAncestor_getHead_of_duty_epoch_direct

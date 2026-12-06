@@ -129,15 +129,11 @@ private theorem time_le_following_direct
 open Classical in
 /-- Lemmas 4 and 3 of the paper for a block that the store of an honest validator confirms.
 
-The store is read at a step where it is known, a tick of its validator, read at its clock.
-
-Honest stake is that of the validators up and honest throughout a window that reaches the step.
+The store is read at a tick of its validator, and honest stake is up and honest through a window.
 
 The anchor store lists no equivocator, no crash cuts a reaction, and slots last a positive time.
 
-One clock is shared by all.
-
-Signatures of honest validators are not forged on the run. -/
+One clock is shared by all, and signatures of honest validators are not forged on the run. -/
 theorem lt_two_mul_honest_supportersOf_of_isOneConfirmed_direct
     (x : Framework.RealStsMulticastMultisetLog.Exec
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
@@ -186,6 +182,8 @@ theorem lt_two_mul_honest_supportersOf_of_isOneConfirmed_direct
         {v ∈ l.st.state.supportersOf balanceSource ⟨root, .pending⟩ |
           v ∈ UpHonest x first last} := by
   -- The call is a tick of the caller, taken at the real time of its reading, within the window.
+  --
+  -- The window reaches the step: the clock reads at most its end.
   have callTime : x.stamp n ≤ last :=
     (tick_at_real_time x hclock hacts callerClock callTick).2.trans (by exact_mod_cast callerWithin)
   exact Store.lt_two_mul_honest_supportersOf_of_isOneConfirmed (J := UpHonest x first last)
