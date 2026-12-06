@@ -188,6 +188,7 @@ public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectSigners
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectStore
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectTime
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectTransport
+public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectViability
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectViews
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectVoteDelivery
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectWindows
