@@ -47,19 +47,24 @@ theorem SourceWindowReadsAbove.of_le_direct
     reads tu callClock w k l t head state current first finish maximum known clock low
       (high.trans le)
 
-/-- The drift bound above a parent up to a horizon holds up to any earlier horizon. -/
+/-- The drift bound above a parent up to a horizon holds up to any earlier horizon.
+
+The window of the honest stakes is the same on both. -/
 theorem WindowMarginDriftNear.of_le_direct
     {x : Framework.RealStsMulticastMultisetLog.Exec
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor)}
     {parentRoot : Root} {parent : BeaconBlock preset fork} {u : ValidatorIndex}
-    {call last earlier : ℕ} {checkpoint : Checkpoint} {source : BeaconState preset fork}
-    {shift : ℕ}
-    (drift : WindowMarginDriftNear x parentRoot parent u call last checkpoint source shift)
+    {call windowFirst windowLast last earlier : ℕ} {checkpoint : Checkpoint}
+    {source : BeaconState preset fork} {shift : ℕ}
+    (drift : WindowMarginDriftNear x parentRoot parent u call windowFirst windowLast last
+      checkpoint source shift)
     (le : earlier ≤ last) :
-    WindowMarginDriftNear x parentRoot parent u call earlier checkpoint source shift :=
+    WindowMarginDriftNear x parentRoot parent u call windowFirst windowLast earlier checkpoint
+      source shift :=
   fun tu callClock w k l t head state score sourceScore current epoch first finish maximum
-    sourceMaximum known clock low high => drift tu callClock w k l t head state score
-    sourceScore current epoch first finish maximum sourceMaximum known clock low (high.trans le)
+    sourceMaximum tick known clock low high => drift tu callClock w k l t head state score
+    sourceScore current epoch first finish maximum sourceMaximum tick known clock low
+    (high.trans le)
 
 /-- With no collision up to a horizon, the reads hold up to any earlier horizon. -/
 theorem NearJustifiedReadsSource.of_le_direct
