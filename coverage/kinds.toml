@@ -66,6 +66,7 @@ refinement = [
   "EthLib.Consensus.Proofs.ForkChoice.RstsDirectConsistency",
   # The duties, the reads after a call and the context of calls, with their theorems, on rsts runs.
   "EthLib.Consensus.Proofs.ForkChoice.RstsDirectObligations",
+  "EthLib.Consensus.Proofs.ForkChoice.RstsDirectDutyVotes",
   # The justification and finality of the state transition against Casper FFG and the stake.
   "EthLib.Consensus.Proofs.Transition.FfgFinality",
   "EthLib.Consensus.Proofs.Transition.FfgFinalityChain",
