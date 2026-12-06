@@ -2197,6 +2197,66 @@ theorem start_or_ticks_at_clock (x : Framework.RealStsMulticastMultisetLog.Exec 
       · exact .inr ⟨j, Nat.lt_succ_self j, t, lk, tick, hlk, hclock, moved⟩
   exact key n hm le_rfl l isKnown
 
+/-- A known validator's state is its start state with no earlier tick, or what its last tick left.
+
+That tick is the validator's last before the step, and its clock is the same before and after it.
+
+Its record of its view right after that tick is within its record at the step. -/
+theorem start_or_last_tick (x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start))
+    {i : ℕ} {q : ν} {l : Framework.RealStsMulticastMultisetLog.Local ν μ (RstsState σ μ)}
+    (isKnown : (x.cfg i).nodes q = some l) :
+    (l.st.state = start q ∧ ∀ j < i, x.lbl j ≠ .tick q) ∨
+      ∃ m < i, x.lbl m = .tick q ∧ (∀ j, m < j → j < i → x.lbl j ≠ .tick q) ∧
+        ∃ l', (x.cfg (m + 1)).nodes q = some l' ∧ l'.st.state = l.st.state ∧
+          l'.st.view ⊆ l.st.view ∧ (x.cfg (m + 1)).clock q = (x.cfg m).clock q := by
+  classical
+  by_cases ticked : ∃ j < i, x.lbl j = .tick q
+  · -- The greatest step before `i` that is a tick of the validator.
+    obtain ⟨j₀, hj₀, tick₀⟩ := ticked
+    have spec := Nat.findGreatest_spec (P := fun j => j < i ∧ x.lbl j = .tick q)
+      (Nat.le_of_lt hj₀) ⟨hj₀, tick₀⟩
+    have greatest : ∀ j, j < i → x.lbl j = .tick q →
+        j ≤ Nat.findGreatest (fun j => j < i ∧ x.lbl j = .tick q) i :=
+      fun j ji tj => Nat.le_findGreatest (Nat.le_of_lt ji) ⟨ji, tj⟩
+    generalize Nat.findGreatest (fun j => j < i ∧ x.lbl j = .tick q) i = m at spec greatest
+    obtain ⟨mi, tick⟩ := spec
+    have last : ∀ j, m < j → j < i → x.lbl j ≠ .tick q :=
+      fun j mj ji tj => absurd (greatest j ji tj) (Nat.not_le_of_lt mj)
+    -- A tick is taken by a known validator, so it is known at every step from the tick to `i`.
+    have hstep := x.step m
+    rw [tick] at hstep
+    obtain ⟨-, -, lm, -, hlm, -⟩ := hstep.up_honest (v := q) (.inl rfl)
+    have knownM : (x.cfg m).nodes q ≠ none := by rw [← getElem_config_eq_nodes, hlm]; simp
+    have knownI : (x.cfg i).nodes q ≠ none := by simp [isKnown]
+    obtain ⟨l', hl'⟩ := Option.ne_none_iff_exists'.mp
+      (nodes_ne_none_between x (Nat.le_succ m) mi knownM knownI)
+    -- With no tick of the validator after the tick and before `i`, every step keeps its state.
+    have kept : ∀ j, m + 1 ≤ j → j ≤ i → ∀ lj, (x.cfg j).nodes q = some lj →
+        lj.st.state = l'.st.state := by
+      intro j hj
+      induction j, hj using Nat.le_induction with
+      | base =>
+        intro _ lj hlj
+        rw [hl'] at hlj
+        cases hlj
+        rfl
+      | succ j hj ih =>
+        intro hji lj hlj
+        obtain ⟨lk, hlk⟩ := Option.ne_none_iff_exists'.mp
+          (nodes_ne_none_between x hj (Nat.le_of_succ_le hji) (by simp [hl']) knownI)
+        rcases state_eq_or_ticks_at_clock x hlk hlj with same | ⟨tj, -⟩
+        · rw [same]
+          exact ih (Nat.le_of_succ_le hji) lk hlk
+        · exact absurd tj (last j (by omega) (by omega))
+    refine .inr ⟨m, mi, tick, last, l', hl', (kept i mi le_rfl l isKnown).symm,
+      view_mono_of_nodes x mi hl' isKnown, ?_⟩
+    -- A tick leaves the clock of its validator as it was.
+    exact (x.step_at m).clock_eq (by rw [tick]; intro _; simp) (by rw [tick]; simp)
+  · refine .inl ⟨?_, fun j ji tj => ticked ⟨j, ji, tj⟩⟩
+    rcases start_or_ticks_at_clock x isKnown with same | ⟨j, ji, -, -, tj, -⟩
+    · exact same
+    · exact absurd ⟨j, ji, tj⟩ ticked
+
 /-- The validator `q` comes online at step `n` of the run, its clock reading `t` there.
 
 Its state is unknown before the step and known after it. -/

@@ -97,4 +97,77 @@ theorem timeMs_start_or_tick_direct
         · exact .inr ⟨j, Nat.lt_succ_self j, t, lk, lj, tick, hlk, hlj, hclock, ticked, time⟩
   exact key n hm le_rfl l isKnown
 
+/-- A move of a store at a time with a view is a move with any larger view.
+
+Each move other than a tick reads its view only through one of its messages. -/
+theorem Handles.mono_view {time : ℕ} {view view' : Set (Message preset fork)}
+    {store after : Store preset fork} (sub : view ⊆ view')
+    (moved : Handles config checks sources time view store after) :
+    Handles config checks sources time view' store after := by
+  cases moved with
+  | tick fits small ticked => exact .tick fits small ticked
+  | block mem handled => exact .block (sub mem) handled
+  | blockAttestation mem rooted holds carried handled =>
+    exact .blockAttestation (sub mem) rooted holds carried handled
+  | blockAttesterSlashing mem rooted holds carried handled =>
+    exact .blockAttesterSlashing (sub mem) rooted holds carried handled
+  | attestation mem handled => exact .attestation (sub mem) handled
+  | attesterSlashing mem handled => exact .attesterSlashing (sub mem) handled
+  | payloadAttestation mem handled => exact .payloadAttestation (sub mem) handled
+  | envelope mem handled => exact .envelope (sub mem) handled
+  | inclusionList mem handled => exact .inclusionList (sub mem) handled
+
+/-- A store up to date at a time with a view is up to date at that time with any smaller view. -/
+theorem UpToDate.of_view_subset {time : ℕ} {view view' : Set (Message preset fork)}
+    {store : Store preset fork} (sub : view ⊆ view')
+    (upToDate : UpToDate config checks sources time view' store) :
+    UpToDate config checks sources time view store :=
+  ⟨upToDate.1, fun after moved => upToDate.2 after (Handles.mono_view sub moved)⟩
+
+/-- A store up to date at its clock's reading was up to date at it right after its last tick.
+
+The reading must be later than the time of the validator's start store.
+
+That tick is the validator's last before the step, and leaves the same store at the same reading.
+
+The validator's record of its view right after that tick is within its record at the step. -/
+theorem upToDate_at_last_tick_direct
+    (x : Framework.RealStsMulticastMultisetLog.Exec
+      ((forkChoice config checks sources signed sends).toRsts initial))
+    {i : ℕ} {a : ν} {l : Framework.RealStsMulticastMultisetLog.Local _ _ _} {t : ℕ}
+    (isKnown : (x.cfg i).nodes a = some l) (clock : (x.cfg i).clock a = some t)
+    (afterStart : (initial a).timeMs.toNat < t)
+    (upToDate : UpToDate config checks sources t l.st.view l.st.state) :
+    ∃ m < i, x.lbl m = .tick a ∧ (∀ j, m < j → j < i → x.lbl j ≠ .tick a) ∧
+      ∃ l', (x.cfg (m + 1)).nodes a = some l' ∧ (x.cfg (m + 1)).clock a = some t ∧
+        l'.st.state = l.st.state ∧ l'.st.view ⊆ l.st.view ∧
+        UpToDate config checks sources t l'.st.view l'.st.state := by
+  -- The store's time is the reading `t`, so it is not the start store's: a tick read it.
+  have timeEq : l.st.state.timeMs.toNat = t := upToDate.1
+  obtain ⟨i', earlier, t', -, -, tick', -, -, clock', -, read⟩ : ∃ i' < i, ∃ t' lᵢ lᵢ',
+      x.lbl i' = .tick a ∧ (x.cfg i').nodes a = some lᵢ ∧ (x.cfg (i' + 1)).nodes a = some lᵢ' ∧
+      (x.cfg i').clock a = some t' ∧ lᵢ.st.state.onTick config t'.toUInt64 = .ok lᵢ'.st.state ∧
+      l.st.state.timeMs.toNat = t' := by
+    rcases timeMs_start_or_tick_direct x isKnown with atStart | ticked
+    · rw [atStart] at timeEq
+      omega
+    · exact ticked
+  -- The last tick of the validator before the step is no earlier than that tick.
+  rcases start_or_last_tick x isKnown with ⟨-, noTick⟩ | ⟨m, mi, tick, last, l', hl', same, sub,
+      clockEq⟩
+  · exact absurd tick' (noTick i' earlier)
+  have later : i' ≤ m := by
+    by_contra before
+    exact last i' (Nat.lt_of_not_le before) earlier tick'
+  -- The clock reads `t` at that tick: at least `t'` from the first tick, at most `t` up to `i`.
+  obtain ⟨s, clockS⟩ := clock_of_known x (i := m + 1) (q := a) (by simp [hl'])
+  have atLeast : t' ≤ s := own_clock_mono x clock' (clockEq.symm.trans clockS) later
+  have atMost : s ≤ t := own_clock_mono x clockS clock mi
+  have reads : s = t := by omega
+  subst reads
+  refine ⟨m, mi, tick, last, l', hl', clockS, same, sub, ?_⟩
+  -- The same store, with a smaller record of its view.
+  rw [same]
+  exact UpToDate.of_view_subset sub upToDate
+
 end EthLib.Consensus.Models.Network.Direct
