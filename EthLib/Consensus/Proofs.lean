@@ -185,6 +185,7 @@ public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectRootSources
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectRootViable
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectSigned
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectSigners
+public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectSourceSurplus
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectStore
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectTime
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectTransport
