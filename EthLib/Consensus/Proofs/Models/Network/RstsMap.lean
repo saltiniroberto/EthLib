@@ -2516,4 +2516,69 @@ theorem mem_record_of_send_of_delivery (x : Exec (P.toRsts start)) {GST Δ ΔW :
     exact mem_record_of_send x pos delivery.1 tick onWire acts
       (upBetween_of_no_restart x (Nat.le_of_lt before) acts noRestart) late known
 
+/-- Validators relay what they hold of the messages of a kind.
+
+A validator whose state is known at a step, whose clock reads `t` there, holds such a message.
+
+Then it sends it to all at one of its ticks at or after that step.
+
+Its clock reads at most `t` plus `ΔR` at that tick. -/
+def RelaysWithin (gossiped : μ → Prop) (ΔR : ℕ)
+    (x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start)) : Prop :=
+  ∀ i v l t m, (x.cfg i).nodes v = some l → (x.cfg i).clock v = some t → m ∈ l.st.view →
+    gossiped m → ∃ j r, i ≤ j ∧ x.lbl j = .tick v ∧ (x.cfg j).clock v = some r ∧ r ≤ t + ΔR ∧
+      (⟨m, .all⟩ : Framework.RealStsMulticastMultisetLog.Addressed ν μ).sign v ∈
+        (x.cfg (j + 1)).sent - (x.cfg j).sent
+
+open Framework.RealStsMulticastMultisetLog in
+/-- With one shared clock, a relay of a held message is sent in time for a later step.
+
+The holder's step is late enough before it for the relay delay and the delay together.
+
+Then the relay's step is late enough before it for the delay alone. -/
+theorem relay_late (x : Exec (P.toRsts start)) (hclock : ClockAtTime x.toObservedRun)
+    (hacts : ActsWithinSkew 0 x.toObservedRun) {gossiped : μ → Prop} {ΔR : ℕ}
+    (relays : RelaysWithin gossiped ΔR x) {i : ℕ} {v : ν} {l : Local ν μ (RstsState σ μ)}
+    {t : ℕ} {m : μ} (held : (x.cfg i).nodes v = some l) (clock : (x.cfg i).clock v = some t)
+    (mem : m ∈ l.st.view) (kind : gossiped m) {GST Δ k : ℕ}
+    (late : max (x.stamp (i + 1)) (GST : ℝ) + (ΔR + Δ) ≤ x.stamp (k + 1)) :
+    ∃ j r, i ≤ j ∧ x.lbl j = .tick v ∧ (x.cfg j).clock v = some r ∧
+      (⟨m, .all⟩ : Addressed ν μ).sign v ∈ (x.cfg (j + 1)).sent - (x.cfg j).sent ∧
+      max (x.stamp (j + 1)) (GST : ℝ) + Δ ≤ x.stamp (k + 1) := by
+  obtain ⟨j, r, ij, tick, hr, within, sent⟩ := relays i v l t m held clock mem kind
+  refine ⟨j, r, ij, tick, hr, sent, ?_⟩
+  have atTick : x.stamp (j + 1) = r := (tick_at_real_time x hclock hacts hr tick).1
+  have heldTime : (t : ℝ) ≤ x.stamp i := clock_le_stamp x hclock clock
+  have next : x.stamp i ≤ x.stamp (i + 1) := x.stamp_mono (Nat.le_succ i)
+  have within' : (r : ℝ) ≤ t + ΔR := by exact_mod_cast within
+  have relayTime : x.stamp (j + 1) ≤ x.stamp (i + 1) + ΔR := by linarith
+  have maxes : max (x.stamp (j + 1)) (GST : ℝ) ≤ max (x.stamp (i + 1)) (GST : ℝ) + ΔR := by
+    have hR : (0 : ℝ) ≤ ΔR := Nat.cast_nonneg ΔR
+    exact max_le (by linarith [le_max_left (x.stamp (i + 1)) (GST : ℝ)])
+      (by linarith [le_max_right (x.stamp (i + 1)) (GST : ℝ)])
+  linarith
+
+open Framework.RealStsMulticastMultisetLog in
+/-- **The delivery of a relayed message.**
+
+A validator holds a message of a relayed kind at a step, and another validator ticks later.
+
+The tick is late enough after the holder's step, and after each restart of the receiver before it.
+
+Then the message is in the receiver's own record of its view, if its state is known there. -/
+theorem mem_record_of_gossip (x : Exec (P.toRsts start)) {GST Δ ΔW ΔR : ℕ} (pos : 0 < Δ)
+    (delivery : Delivery x GST Δ ΔW) (hclock : ClockAtTime x.toObservedRun)
+    (hacts : ActsWithinSkew 0 x.toObservedRun) {gossiped : μ → Prop}
+    (relays : RelaysWithin gossiped ΔR x) {i : ℕ} {v : ν} {lv : Local ν μ (RstsState σ μ)}
+    {t : ℕ} {m : μ} (held : (x.cfg i).nodes v = some lv) (clock : (x.cfg i).clock v = some t)
+    (mem : m ∈ lv.st.view) (kind : gossiped m) {k : ℕ} {u : ν}
+    (acts : x.lbl k = .tick u) (restarts : RestartsBefore x GST ΔW k u)
+    (late : max (x.stamp (i + 1)) (GST : ℝ) + (ΔR + Δ) ≤ x.stamp (k + 1))
+    {l : Local ν μ (RstsState σ μ)} (known : (x.cfg k).nodes u = some l) :
+    m ∈ l.st.view := by
+  -- The relay leaves the holder's step within the relay delay, so the delay alone is left for it.
+  obtain ⟨j, -, -, tick, -, sent, late'⟩ :=
+    relay_late x hclock hacts relays held clock mem kind late
+  exact mem_record_of_send_of_delivery x pos delivery tick sent acts restarts late' known
+
 end EthLib.Consensus.Models.Network
