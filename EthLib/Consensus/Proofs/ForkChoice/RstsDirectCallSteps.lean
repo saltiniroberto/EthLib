@@ -19,6 +19,8 @@ A call is an act of the caller: its store, clock and head are read at the step t
 
 A receiver that holds a confirmed root is read right after a tick of its own.
 
+It is up at a step where its clock reads the call's slot start.
+
 A counted honest validator is up and honest throughout a window that ends at the horizon.
 -/
 
@@ -500,5 +502,420 @@ theorem walk_invariant_direct
           fun epochStart startTime epochStartOk startTimeOk =>
             inputs.2.2.1 slot epochStart startTime slotOk inside epochStartOk startTimeOk,
           slot, begin, slotOk, beginOk, rfl⟩, rootCovers⟩
+
+/-! ## The root held by later receivers, up at the call's slot start -/
+
+/-- A statement of a validator honest at a step, on the wire there, was signed at a tick of its own.
+
+No crash cuts a reaction, and signatures of honest validators are not forged on the run. -/
+private theorem exists_maySign_tick_of_signed_direct
+    (x : Framework.RealStsMulticastMultisetLog.Exec
+      (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
+    (unforgeable : UnforgeableOnRun x)
+    (noCut : Framework.RealStsMulticastMultisetLog.NoCrashDuring x.toObservedRun)
+    {n : ℕ} {m : Message preset fork}
+    (sent : m ∈ sentOf (x.cfg n)) {v : ValidatorIndex} {data : AttestationData}
+    (signed : (v, data) ∈ statements config checks anchorState anchorBlock m)
+    (honest : v ∉ (x.cfg n).adv) :
+    ∃ k < n, x.lbl k = .tick v ∧ ∃ l t, (x.cfg k).nodes v = some l ∧
+      (x.cfg k).clock v = some t ∧
+      MaySign config checks sources anchorState anchorBlock assignment genesisTimeMs v t
+        l.st.view l.st.state data := by
+  obtain ⟨k, before, e, fresh, -, carries, label, first⟩ :=
+    exists_first_send_direct x unforgeable n m sent (v, data) signed honest
+  have tick : x.lbl k = .tick v := by
+    rcases label with tick | ⟨j, cut⟩
+    · exact tick
+    · exact absurd cut (noCut k v .tick j)
+  obtain ⟨l, t, known, clock, allowed⟩ := honestSends_of_tick x label fresh
+  rcases allowed (v, data) carries rfl with ⟨earlier, seen, carried⟩ | duty
+  · exact (first earlier (view_subset_sentOf x known seen) carried).elim
+  · exact ⟨k, before, tick, l, t, known, clock, duty⟩
+
+/-- A root above an honest vote cast before a call's slot is held from the call's slot start on.
+
+The receivers are read right after ticks of their own, and up at the call's slot start.
+
+Otherwise two honest stores collide, or a held state's justification conflicts with a finality. -/
+theorem rootHeld_of_honest_vote_direct (pre : Run config checks g ⟨fork, anchorState⟩)
+    (pos : 0 < Δ) (delivery : Delivery x 0 Δ ΔW)
+    (hclock : Framework.RealStsMulticastMultisetLog.ClockAtTime x.toObservedRun)
+    (hacts : Framework.RealStsMulticastMultisetLog.ActsWithinSkew 0 x.toObservedRun)
+    (relays : RelaysWithin IsBlockOrEnvelope ΔR x) (unforgeable : UnforgeableOnRun x)
+    (noCut : Framework.RealStsMulticastMultisetLog.NoCrashDuring x.toObservedRun)
+    (slots : 0 < config.SLOT_DURATION_MS)
+    (fits : DelayFits fork config genesisTimeMs (ΔR + Δ)) {time : ℕ}
+    (admitted : BlocksAdmitted x 0 (ΔR + Δ) time) (prompt : Prompt x time)
+    (anchorStore : getForkchoiceStore config anchorState anchorBlock = .ok anchor)
+    (sound : Invariant anchorState) (anchorSlot : anchorBlock.slot = anchorState.slot)
+    (anchorBoundary : isStartSlotAtEpoch preset anchorBlock.slot = .ok true)
+    (inHorizon : HonestStoreEpochsBounded x horizon time)
+    (roots : HeldBlockStateRootsNonzero x time)
+    (anchorParent : AnchorParentAbsent x time) (params : DirectSafety.Parameters preset)
+    (genesis : Genesis config checks g) (upgrade : HeldStatesBeforeUpgrade x time)
+    (enough : HeldRunStakeFloor x pre horizon time)
+    (floor : HeldTerminalStakeFloor x horizon time)
+    {n : ℕ} {ln : Framework.RealStsMulticastMultisetLog.Local _ _ _}
+    (callerKnown : (x.cfg n).nodes u = some ln) {slot : Slot} {begin : UInt64}
+    (beginOk : computeTimeAtSlotMs config genesisTimeMs slot = .ok begin)
+    (callerClock : (x.cfg n).clock u = some begin.toNat) (within : begin.toNat ≤ time)
+    {root : Root} {block : BeaconBlock preset fork} {rootState : BeaconState preset fork}
+    (known : ln.st.state.blocks[root]? = some block)
+    (stored : ln.st.state.blockStates[root]? = some rootState)
+    (recent : (computeEpochAtSlot preset slot).toNat ≤
+      rootState.currentJustifiedCheckpoint.epoch.toNat + 2)
+    -- A validator not corrupted at a step whose wire carries its vote voted before the slot.
+    --
+    -- The vote is for a descendant of the root, and the step is no later than the call.
+    (vote : ∃ v i, v ∉ (x.cfg i).adv ∧ x.stamp i ≤ x.stamp n ∧ ∃ m ∈ sentOf (x.cfg i), ∃ data,
+      (v, data) ∈ statements config checks anchorState anchorBlock m ∧ data.slot < slot ∧
+      ln.st.state.isAncestor ⟨data.beaconBlockRoot, .pending⟩ ⟨root, .pending⟩ = .ok true) :
+    HonestHoldsFrom x 0 ΔW root begin.toNat time ∨ HonestCollision x time ∨
+      HeldStateFinalityEvidence x pre time := by
+  have positive : 0 < preset.SLOTS_PER_EPOCH.toNat := params.slots
+  have window : 2 * preset.SLOTS_PER_EPOCH.toNat ≤ preset.SLOTS_PER_HISTORICAL_ROOT.toNat := by
+    have := params.roots
+    omega
+  -- Every held state reads every honest finality at or below its justification.
+  rcases heldFinality_or_evidence_direct x pre anchorStore sound anchorSlot anchorBoundary slots
+      inHorizon roots anchorParent params genesis upgrade enough floor with reads | evidence
+  swap
+  · exact .inr (.inr evidence)
+  -- Honest stores up to the time agree on every shared root, or two of them collide.
+  rcases blocksAgree_or_collision_direct x time with agree | collide
+  swap
+  · exact .inr (.inl collide)
+  left
+  have reached (w : ValidatorIndex) (k : ℕ) (l : Framework.RealStsMulticastMultisetLog.Local _ _ _)
+      (isKnown : (x.cfg k).nodes w = some l) :=
+    (reachable_direct x (fun _ => Store.Reachable.anchor anchorStore) k w l isKnown).1
+  have anchorLe : anchorBlock.slot ≤ anchorState.slot := UInt64.le_of_eq anchorSlot
+  obtain ⟨v, i, honest, -, m, sent, data, signed, early, descends⟩ := vote
+  -- The signer held its head, the voted block, at the deadline of the vote, at a tick of its own.
+  obtain ⟨k, -, signerTick, lk, tk, signerKnown, signerClock, maySign⟩ :=
+    exists_maySign_tick_of_signed_direct x unforgeable noCut sent signed honest
+  obtain ⟨_, _, deadline, signerGenesis, _, honestData, _⟩ := maySign
+  obtain ⟨head, headBlock, _, _, _, headHeld, _, _, made⟩ := honestData
+  have dataRoot := (getAttestationData_eq_ok_iff.mp made).2.2.2.1
+  -- The deadline of the vote, plus the delay, is before the call, on the clocks.
+  have late : tk + (ΔR + Δ) ≤ begin.toNat :=
+    fits.deadline_add_le deadline (computeSlotAtTimeMs_computeTimeAtSlotMs slots beginOk) early
+  have kTime : tk ≤ time := by omega
+  have same := agree u v n k ln lk begin.toNat tk callerKnown callerClock within signerKnown
+    signerClock kTime
+  -- So the signer held the root then.
+  have signerDescends := Store.isAncestor_of_same_blocks (reached v k lk signerKnown) same known
+    ((reached u n ln callerKnown).anchorSlot_le anchorLe known) ⟨headBlock, dataRoot ▸ headHeld⟩
+    descends
+  obtain ⟨signerBlock, signerHeld⟩ := Store.held_of_isAncestor signerDescends
+  -- The signer's tick is at the real time of its reading.
+  have signerReal := (tick_at_real_time x hclock hacts signerClock signerTick).1
+  -- Every honest store runs on the model's genesis, as the signer's does.
+  have genesisOf := genesisTimeMs_eq_of_honest_direct x signerKnown signerGenesis
+  -- A receiver up to date right after a tick at the start of the call's slot holds the root.
+  have receipt (w : ValidatorIndex) (r : ℕ) (acts : x.lbl r = .tick w)
+      (restarts : RestartsBefore x 0 ΔW r w)
+      (lw : Framework.RealStsMulticastMultisetLog.Local _ _ _)
+      (receiverKnown : (x.cfg (r + 1)).nodes w = some lw)
+      (receiverClock : (x.cfg (r + 1)).clock w = some begin.toNat)
+      (current : UpToDate config checks sources begin.toNat lw.st.view lw.st.state) :
+      ∃ b : BeaconBlock preset fork, lw.st.state.blocks[root]? = some b := by
+    have reachedW := reached w (r + 1) lw receiverKnown
+    have slotOk : lw.st.state.getCurrentSlot config = .ok slot :=
+      getCurrentSlot_of_slot_start_direct x slots receiverKnown receiverClock
+        (genesisOf w (r + 1) lw receiverKnown) beginOk rfl current
+    have epochOk : lw.st.state.getCurrentStoreEpoch config =
+        .ok (computeEpochAtSlot preset slot) := by
+      simp [Store.getCurrentStoreEpoch, slotOk, bind, Except.bind, pure, Except.pure]
+    -- The receiver's finality is held, as the anchor state's root is not zero.
+    obtain ⟨anchorKey, -, anchorFound⟩ := reachedW.anchor_known
+    have nonzero := roots w (r + 1) lw begin.toNat receiverKnown receiverClock within anchorKey
+      anchorBlock anchorFound
+    have finalizedKnown := reachedW.finalized_known sound anchorLe positive window nonzero
+    -- The caller reads the receiver's finality on the root's chain.
+    have callerRead : ln.st.state.getCheckpointBlock root
+        lw.st.state.finalizedCheckpoint.epoch = .ok lw.st.state.finalizedCheckpoint.root := by
+      -- The finality is the anchor's, or at most the root's realized justification.
+      have finalLe : lw.st.state.finalizedCheckpoint.epoch ≤ getCurrentEpoch anchorState ∨
+          lw.st.state.finalizedCheckpoint.epoch ≤ rootState.currentJustifiedCheckpoint.epoch := by
+        rcases (forwardReachable_direct x (fun _ => Store.ForwardReachable.anchor anchorStore)
+            (r + 1) w lw receiverKnown).1.finalized_add_two_le_or_anchor sound slots epochOk with
+          lag | low
+        · exact .inr (UInt64.le_iff_toNat_le.mpr (by omega))
+        · exact .inl low
+      by_cases jAnchor : rootState.currentJustifiedCheckpoint.epoch ≤ getCurrentEpoch anchorState
+      · -- The finality is the anchor checkpoint, read from any held root.
+        have atAnchor := finalLe.elim id (fun le => UInt64.le_trans le jAnchor)
+        obtain ⟨epochEq, rootHash⟩ := reachedW.finalized_eq_anchor_of_epoch_le atAnchor
+        rw [epochEq]
+        exact (reached u n ln callerKnown).getCheckpointBlock_anchor anchorSlot anchorBoundary
+          (anchorParent u n ln begin.toNat callerKnown callerClock within) known rootHash
+      have later : getCurrentEpoch anchorState < rootState.currentJustifiedCheckpoint.epoch :=
+        UInt64.not_le.mp jAnchor
+      have belowJustified : lw.st.state.finalizedCheckpoint.epoch ≤
+          rootState.currentJustifiedCheckpoint.epoch :=
+        finalLe.elim (fun le => UInt64.le_of_lt (UInt64.lt_of_le_of_lt le later)) id
+      have justifiedRead := reads w u (r + 1) n lw ln begin.toNat begin.toNat receiverKnown
+        receiverClock within callerKnown callerClock within root rootState stored later
+        belowJustified
+      have rootRead : ln.st.state.getCheckpointBlock root
+          rootState.currentJustifiedCheckpoint.epoch =
+            .ok rootState.currentJustifiedCheckpoint.root := by
+        obtain ⟨callerKey, -, callerAnchor⟩ := (reached u n ln callerKnown).anchor_known
+        rcases (reached u n ln callerKnown).getCheckpointBlock_of_blockState sound anchorLe
+            positive window stored (.inl (by simp)) later with ⟨ok, -⟩ | zero
+        · exact ok
+        · rw [(reached u n ln callerKnown).anchorState_root, Except.ok.injEq] at zero
+          exact absurd zero (roots u n ln begin.toNat callerKnown callerClock within callerKey
+            anchorBlock callerAnchor)
+      rw [Store.getCheckpointBlock_trans rootRead belowJustified]
+      exact justifiedRead
+    -- So the signer reads it too.
+    have signerFinal : lk.st.state.getCheckpointBlock root
+        lw.st.state.finalizedCheckpoint.epoch = .ok lw.st.state.finalizedCheckpoint.root := by
+      obtain ⟨boundary, ancestor, boundaryOk, walk, -⟩ :=
+        Store.getCheckpointBlock_walk_root callerRead
+      obtain ⟨reachedBlock, reachedFound, reachedLe⟩ := Store.getAncestor_le walk
+      exact Store.getCheckpointBlock_of_same_blocks (reached v k lk signerKnown) same boundaryOk
+        (UInt64.le_trans ((reached u n ln callerKnown).anchorSlot_le anchorLe reachedFound)
+          reachedLe) ⟨signerBlock, signerHeld⟩ callerRead
+    -- The block is delivered from the signer's tick to the receiver's, a delay apart.
+    have receiverClock₀ : (x.cfg r).clock w = some begin.toNat :=
+      ((x.step_at r).clock_eq (by rw [acts]; intro _; simp) (by rw [acts]; simp)).symm.trans
+        receiverClock
+    have receiverReal := (tick_at_real_time x hclock hacts receiverClock₀ acts).1
+    have delay : max (x.stamp (k + 1)) ((0 : ℕ) : ℝ) + (ΔR + Δ : ℕ) ≤ x.stamp (r + 1) := by
+      rw [signerReal, receiverReal]
+      have cast : ((tk + (ΔR + Δ) : ℕ) : ℝ) ≤ (begin.toNat : ℝ) := by exact_mod_cast late
+      push_cast at cast ⊢
+      rw [max_eq_left (by positivity)]
+      linarith
+    obtain ⟨found, -⟩ := (blocks_of_partiallySynchronous_of_anchorSlot_direct x pos delivery
+      hclock hacts relays (fun _ => anchorLe) admitted anchorStore signerKnown acts restarts
+      receiverKnown receiverClock (by exact_mod_cast delay) within current finalizedKnown
+      signerHeld signerFinal).resolve_right (not_honestCollision_of_agree_direct agree)
+    exact ⟨signerBlock, found⟩
+  intro w j lj t acts restarts receiverKnown receiverClock fromSlots up atLeast atMost current
+  by_cases sameTime : t = begin.toNat
+  · subst sameTime
+    exact receipt w j acts restarts lj receiverKnown receiverClock current
+  -- Otherwise the receiver was up to date right after a tick at the start of the call's slot.
+  obtain ⟨i₀, upClock, upKnown, upAlive⟩ := up
+  obtain ⟨o, oLe, t₀, online⟩ := exists_comesOnlineAt_of_nodes x i₀ w upKnown
+  have startedLe := le_clock_of_comesOnlineAt online oLe.le upClock
+  obtain ⟨r, lr, tickR, knownR, clockR, upToDateR⟩ :=
+    (prompt w slot begin beginOk o t₀ online startedLe within).1 ⟨i₀, upClock, upKnown, upAlive⟩
+  have restartsR := fromSlots slot begin beginOk atLeast r tickR clockR
+  obtain ⟨b, found⟩ := receipt w r tickR restartsR lr knownR clockR upToDateR
+  have order : r + 1 ≤ j + 1 := by
+    by_contra! after
+    have back := own_clock_mono x receiverClock clockR after.le
+    omega
+  exact ⟨b, blocks_of_le_direct x order knownR receiverKnown found⟩
+
+open Classical in
+/-- A call that walks to its confirmed root has the root held from the call's slot start on.
+
+The receivers are read right after ticks of their own, and up at the call's slot start.
+
+The call is a tick of the caller, read at the state it acts on, and one clock is shared by all.
+
+Otherwise one of the call step's evidence alternatives holds. -/
+theorem walk_holds_direct
+    (ctx : StepCtx x pre Δ ΔW ΔR limit horizon anchorEpoch u events firstSlot)
+    (unforgeable : UnforgeableOnRun x)
+    (noCut : Framework.RealStsMulticastMultisetLog.NoCrashDuring x.toObservedRun)
+    {i n : ℕ} {fcr after : FastConfirmationStore}
+    (calls : CallAt x u optimistic events (getFastConfirmationStore anchor) i n fcr after)
+    (callTick : x.lbl n = .tick u) {ln : Framework.RealStsMulticastMultisetLog.Local _ _ _}
+    (known : (x.cfg n).nodes u = some ln) {tn : ℕ} (clock : (x.cfg n).clock u = some tn)
+    (nBound : tn ≤ limit)
+    {head : ForkChoiceNode} {slot : Slot} {start : Root} {source : BeaconState preset fork}
+    {chain later : List Root}
+    (headOk : ln.st.state.getHead config = .ok head)
+    (slotOk : ln.st.state.getCurrentSlot config = .ok slot)
+    (selects : ln.st.state.SelectsStart config (optimistic n) after fcr.confirmedRoot
+      head.root slot start)
+    (checked : ln.st.state.FastConfirmationChecked config after head.root start
+      after.confirmedRoot)
+    (sourceOk : ln.st.state.checkpointState after.currentEpochObservedJustifiedCheckpoint =
+      .ok source)
+    (walked : ln.st.state.getAncestorRoots head.root start =
+      .ok (chain ++ after.confirmedRoot :: later))
+    (confirmedAll : ∀ member ∈ chain ++ [after.confirmedRoot],
+      ln.st.state.isOneConfirmed config (optimistic n) head.root source
+        (ln.st.state.tallyVotes source) member = .ok true)
+    (obligations : CallObligations x 0 limit u optimistic n fcr after) :
+    HonestHoldsFrom x 0 ΔW after.confirmedRoot tn limit ∨ Bad x pre limit := by
+  have rootMem : after.confirmedRoot ∈ chain ++ [after.confirmedRoot] := by simp
+  have rootWalked : after.confirmedRoot ∈ chain ++ after.confirmedRoot :: later := by simp
+  -- The root's realized post-state, from the call's realized guard.
+  obtain ⟨-, realized, -, members⟩ :=
+    obligations ln known head slot start source chain later headOk slotOk selects sourceOk walked
+  obtain ⟨block, rootState, blockFound, stateFound, recent⟩ := realized _ rootMem
+  have blockOk := Store.block_ok_iff.mpr blockFound
+  -- The call's time is the start of its slot.
+  obtain ⟨callSlot, begin, callSlotOk, -, beginOk, atClock⟩ := ctx.atSlots i n ln calls.2.1 known
+  obtain rfl : slot = callSlot := Except.ok.inj (slotOk.symm.trans callSlotOk)
+  rw [clock, Option.some.injEq] at atClock
+  subst atClock
+  -- The caller's store is reachable, with a forward clock.
+  have forwardWith := (forwardReachableWith_direct x
+    (fun _ => Store.ForwardReachableWith.anchor ctx.anchored) n u ln known).1
+  have reached := forwardWith.reachable
+  have anchorLe : anchorBlock.slot ≤ anchorState.slot := UInt64.le_of_eq ctx.anchorSlot
+  -- The balance source is on the chain of each walked member's parent.
+  have onChainAll := sourceOnParentChain_of_walk_direct ctx.anchored ctx.sound ctx.anchorSlot
+    ctx.anchorBoundary ctx.slots ctx.positive ctx.long ctx.window ctx.roots ctx.absent
+    ctx.anchorEpochBefore ctx.atSlots calls known clock nBound headOk slotOk selects checked walked
+  -- The root is above the start, and the call is at most one epoch after the start.
+  obtain ⟨rootBlock, startBlock, rootBlockOk, startBlockOk, aboveStart⟩ :=
+    Store.slot_lt_of_mem_getAncestorRoots walked (by simp) rootWalked
+  rw [blockOk, Except.ok.injEq] at rootBlockOk
+  subst rootBlock
+  obtain ⟨epoch, checkedSlot, rootEpoch, startEpoch, epochOk, checkedSlotOk, -, startEpochOk,
+    epochLe, -⟩ := checked
+  have epochEq : computeEpochAtSlot preset slot = epoch :=
+    (Store.getCurrentStoreEpoch_eq slotOk epochOk).symm
+  have startEpochEq : computeEpochAtSlot preset startBlock.slot = startEpoch := by
+    simpa [Store.getBlockEpoch, startBlockOk, bind, Except.bind, pure, Except.pure] using
+      startEpochOk
+  subst epochEq startEpochEq
+  have startRoot := epoch_le_of_slot_le (preset := preset) startBlock.slot block.slot
+    (UInt64.lt_iff_toNat_lt.mp aboveStart).le
+  have callNear : (computeEpochAtSlot preset slot).toNat ≤
+      (computeEpochAtSlot preset block.slot).toNat + 1 := by
+    omega
+  have recency : (computeEpochAtSlot preset slot).toNat ≤
+      rootState.currentJustifiedCheckpoint.epoch.toNat + 2 := by
+    omega
+  -- The terms of the root's one-confirmation.
+  have confirmed := confirmedAll _ rootMem
+  obtain ⟨support, threshold, supportOk, thresholdOk, -⟩ :=
+    Store.exists_threshold_lt_of_isOneConfirmed confirmed
+  obtain ⟨readSlot, readBlock, parent, boost, first, last, maximum, discount, adversary,
+    readSlotOk, readBlockOk, parentOk, boostOk, firstOk, lastOk, maximumOk, discountOk,
+    adversaryOk⟩ := Store.computeSafetyThreshold_eq_ok thresholdOk
+  obtain rfl : slot = readSlot := Except.ok.inj (slotOk.symm.trans readSlotOk)
+  rw [blockOk, Except.ok.injEq] at readBlockOk
+  subst readBlock
+  obtain ⟨beforeBlock, parentParticipants, -, beforeOk, parentParticipantsOk, -, -⟩ :=
+    Store.exists_stake_parentVotersOf_of_computeEmptySlotSupportDiscount blockOk parentOk
+      firstOk discountOk
+  -- The window after the parent starts no later than the call's slot.
+  have lower := reached.parentsBelow anchorLe (ctx.absent u n ln begin.toNat known clock nBound)
+    after.confirmedRoot block parent blockFound (Store.block_ok_iff.mp parentOk)
+  obtain ⟨nowSlot, nowSlotOk, blocksLe, -⟩ :=
+    forwardWith.forwardReachable.slots_le_current ctx.slots anchorLe
+  obtain rfl : slot = nowSlot := Except.ok.inj (slotOk.symm.trans nowSlotOk)
+  have firstLeSlot : first ≤ slot := by
+    have firstNat := (addChecked_ok_iff.mp firstOk).2
+    have blockLe := UInt64.le_iff_toNat_le.mp (blocksLe _ _ blockFound)
+    have parentLt := UInt64.lt_iff_toNat_lt.mp lower
+    simp only [UInt64.toNat_one] at firstNat
+    exact UInt64.le_iff_toNat_le.mpr (by omega)
+  obtain ⟨firstTime, firstTimeOk, -, firstTimeLe⟩ := exists_timeAtSlotMs_of_le firstLeSlot beginOk
+  have firstTimeNat := UInt64.le_iff_toNat_le.mp firstTimeLe
+  -- The source window's reserve, at the reference store.
+  obtain ⟨shift, -, -, -, reserveAll, -, -⟩ := members _ rootMem ln begin.toNat known clock block
+    parent first last beforeBlock boost maximum support discount adversary parentParticipants
+    blockOk parentOk boostOk firstOk lastOk beforeOk maximumOk parentParticipantsOk supportOk
+    discountOk adversaryOk
+  obtain ⟨w, m, lw, tw, referenceSlot, finish, knownW, clockW, limitLe, current', referenceOk,
+    finishOk⟩ := ctx.reference
+  have reserve := reserveAll w m lw tw referenceSlot finish knownW clockW limitLe current'
+    referenceOk finishOk firstTime firstTimeOk
+  -- The reference store's last slot is no earlier than the call's.
+  have lastLe : last ≤ finish := previousSlot_le_of_time_le_direct x known knownW clock clockW
+    (by omega) current' slotOk referenceOk lastOk finishOk
+  -- The range of the adversary and its committees.
+  obtain ⟨startSlot, firstLe, startLe, startEpochLe, rangeOk⟩ :=
+    Store.adversaryRange_start slotOk blockOk parentOk firstOk lastOk lower adversaryOk
+  obtain ⟨weight, equivocation, -, equivocationOk⟩ :=
+    Store.computeAdversarialWeight_eq_ok rangeOk
+  obtain ⟨participants, participantsOk, -⟩ :=
+    Store.exists_stake_equivocatorsOf_of_getEquivocationScore equivocationOk
+  -- The honest validators are those up and honest from the window after the parent to the limit.
+  let H := UpHonest x firstTime.toNat limit
+  have byzantine : ByzantineStakeAtMost (fun v => balanceAt source v.toNat)
+      (Store.activeMembers source participants) H
+      config.CONFIRMATION_BYZANTINE_THRESHOLD.toNat 100 := by
+    by_cases ordered : startSlot ≤ last
+    · exact ⟨by norm_num, le_trans (Nat.le_add_right _ _)
+        (reserve startSlot last participants firstLe ordered lastLe participantsOk)⟩
+    · have empty : last < startSlot := by
+        rw [UInt64.lt_iff_toNat_lt]
+        rw [UInt64.le_iff_toNat_le] at ordered
+        omega
+      rw [Store.getCommitteesBetweenSlots_of_gt empty, Except.ok.injEq] at participantsOk
+      subst participants
+      have none : Store.activeMembers source ∅ = ∅ := by
+        simp [Store.activeMembers]
+      refine ⟨by norm_num, ?_⟩
+      rw [none]
+      simp [stake_empty]
+  -- The call is a tick of the caller, at the real time of its reading, within the window.
+  have callTime : x.stamp n ≤ limit :=
+    (tick_at_real_time x ctx.hclock ctx.hacts clock callTick).2.trans (by exact_mod_cast nBound)
+  have honestAtCall : ∀ v ∈ H, v ∉ (x.cfg n).adv := fun v member =>
+    UpHonest.not_adv member (firstTimeNat.trans nBound) callTime
+  -- Lemmas 4 and 3: the honest supporters of the root carry positive stake.
+  have descends : ln.st.state.isAncestor ⟨head.root, .pending⟩
+      ⟨after.confirmedRoot, .pending⟩ = .ok true :=
+    (Store.parentRoot_of_getAncestorRoots walked blockOk).2.1
+  have inside := forwardWith.supportersOf_mem_committees_of_near (balanceSource := source) anchorLe
+    ctx.minLookahead (by have : 3 ≤ preset.MAX_SEED_LOOKAHEAD.toNat := ctx.exitWindow; omega)
+    (by have := ctx.ring; omega) slotOk blockOk startLe lastOk descends (by omega)
+    participantsOk
+  have positive := Store.lt_two_mul_honest_supportersOf_of_isOneConfirmed (J := H)
+    (source_within_direct ctx known clock nBound sourceOk parentOk
+      (onChainAll _ rootMem block parent blockOk parentOk).1) slotOk blockOk
+    parentOk boostOk firstOk lastOk maximumOk discountOk adversaryOk rangeOk participantsOk
+    confirmed inside (reached.checkpointState_aligned ctx.sound ctx.maxAligned sourceOk)
+    ctx.increment
+    (fun v listed member => honestAtCall v member
+      (equivocatingIndices_honest_direct x unforgeable noCut ctx.slots
+        (fun v member => by
+          rw [Store.getForkchoiceStore_equivocatingIndices ctx.anchored] at member
+          simp at member) n known v listed))
+    byzantine
+  have discountLe := UInt64.le_iff_toNat_le.mp
+    (Store.computeEmptySlotSupportDiscount_le blockOk parentOk firstOk lastOk maximumOk
+      discountOk (blocksLe _ _ blockFound))
+  obtain ⟨v, supporter, honest⟩ : ∃ v ∈ ln.st.state.supportersOf source
+      ⟨after.confirmedRoot, .pending⟩, v ∈ H := by
+    by_contra absent
+    have empty : {v ∈ ln.st.state.supportersOf source
+        ⟨after.confirmedRoot, .pending⟩ | v ∈ H} = ∅ := by
+      apply Finset.eq_empty_iff_forall_notMem.mpr
+      intro v member
+      exact absent ⟨v, (Finset.mem_filter.mp member).1, (Finset.mem_filter.mp member).2⟩
+    rw [empty, stake_empty] at positive
+    omega
+  -- The supporter's vote is on the wire at the call, before the call slot, for a descendant.
+  have vote : ∃ v i, v ∉ (x.cfg i).adv ∧ x.stamp i ≤ x.stamp n ∧ ∃ m ∈ sentOf (x.cfg i),
+      ∃ data, (v, data) ∈ statements config checks anchorState anchorBlock m ∧
+        data.slot < slot ∧
+        ln.st.state.isAncestor ⟨data.beaconBlockRoot, .pending⟩
+          ⟨after.confirmedRoot, .pending⟩ = .ok true := by
+    obtain ⟨message, supported, latest, -, supportedOk, voteDescends⟩ :=
+      ln.st.state.exists_of_voteCountsFor (Store.voteCountsFor_of_mem_supportersOf supporter)
+    obtain ⟨attestation, sentMessage, inView, messageEq, signed, origin⟩ :=
+      exists_signed_origin_of_latestMessages_direct x ctx.anchored known latest
+    subst messageEq
+    rw [Store.isAncestor_getSupportedNode supportedOk] at voteDescends
+    obtain ⟨readSlot, readSlotOk, past⟩ := origin.past
+    obtain rfl : slot = readSlot := Except.ok.inj (slotOk.symm.trans readSlotOk)
+    exact ⟨v, n, honestAtCall v honest, le_rfl, sentMessage, view_subset_sentOf x known inView,
+      attestation.data, signed, past, voteDescends⟩
+  rcases rootHeld_of_honest_vote_direct pre ctx.pos ctx.delivery ctx.hclock ctx.hacts ctx.relays
+      unforgeable noCut ctx.slots ctx.fits ctx.admitted ctx.prompt ctx.anchored ctx.sound
+      ctx.anchorSlot ctx.anchorBoundary ctx.bounded ctx.roots ctx.absent ctx.parameters
+      ctx.genesis ctx.heldEarly ctx.enough ctx.terminal known beginOk clock nBound blockFound
+      stateFound recency vote with
+    holds | collision | evidence
+  · exact .inl holds
+  · exact .inr (.inl collision)
+  · exact .inr (.inr (.inr (.inr (.inr evidence))))
 
 end EthLib.Consensus.Models.Network.Direct

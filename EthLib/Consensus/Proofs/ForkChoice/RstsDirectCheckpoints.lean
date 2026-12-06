@@ -258,7 +258,7 @@ The pin `pin` is the target-or-unseen-signer step at the caller's count, read at
 
 The call is at a slot start, and the receiver right after its tick, with restarts long before.
 
-The count is up and honest from the first slot of the call's epoch to the horizon. -/
+The receiver is up at a step reading the call's time, and the count up and honest throughout. -/
 private theorem justified_comparable_of_pin_direct
     (x : Framework.RealStsMulticastMultisetLog.Exec
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
@@ -305,7 +305,10 @@ private theorem justified_comparable_of_pin_direct
     {lw : Framework.RealStsMulticastMultisetLog.Local _ _ _}
     (receiverKnown : (x.cfg (k + 1)).nodes w = some lw) {tw : ℕ}
     (receiverClock : (x.cfg (k + 1)).clock w = some tw)
-    (restartsSlots : RestartsFromSlots x 0 ΔW w tw) (atTime : tw = T)
+    (restartsSlots : RestartsFromSlots x 0 ΔW w tw)
+    -- The receiver is up at a step where its clock reads the call's time.
+    (receiverUp : ∃ i, (x.cfg i).clock w = some tu ∧ (x.cfg i).nodes w ≠ none ∧
+      w ∉ (x.cfg i).crashed) (atTime : tw = T)
     (ready : UpToDate config checks sources tw lw.st.view lw.st.state) {hd : ForkChoiceNode}
     (hdOk : lw.st.state.getHead config = .ok hd)
     (early : lw.st.state.justifiedCheckpoint.epoch ≤ callerEpoch)
@@ -365,7 +368,7 @@ private theorem justified_comparable_of_pin_direct
   obtain ⟨jb, jk⟩ := Store.held_of_isAncestor receiverJ
   -- The receiver holds the root, as it is read right after its tick with restarts long before.
   obtain ⟨rootBlock, known⟩ := holds w k lw tw tick restarts receiverKnown receiverClock
-    restartsSlots (by omega) kBound ready
+    restartsSlots receiverUp (by omega) kBound ready
   -- Compare the base with the root before comparing the receiver's justification with the base.
   rcases Store.comparable_of_ancestors sk rk callerBase rootAbove with below | above
   · have copied := copy_ancestor anchorSlot sr rr common rsk below
@@ -594,7 +597,7 @@ private theorem justified_comparable_of_pin_direct
 
 /-- At a time `T`, an honest store's justified checkpoint is comparable with the confirmed root.
 
-The call is a tick at a slot start, and the receiver is read right after a tick of its own.
+The call is a tick at a slot start; the receiver is read after its tick, up at the call's time.
 
 The checkpoint is of the call's epoch or earlier, and one clock is shared by all.
 
@@ -648,7 +651,10 @@ theorem justified_comparable_of_checked_direct
     {lw : Framework.RealStsMulticastMultisetLog.Local _ _ _}
     (receiverKnown : (x.cfg (k + 1)).nodes w = some lw) {tw : ℕ}
     (receiverClock : (x.cfg (k + 1)).clock w = some tw)
-    (restartsSlots : RestartsFromSlots x 0 ΔW w tw) (atTime : tw = T)
+    (restartsSlots : RestartsFromSlots x 0 ΔW w tw)
+    -- The receiver is up at a step where its clock reads the call's time.
+    (receiverUp : ∃ i, (x.cfg i).clock w = some tu ∧ (x.cfg i).nodes w ≠ none ∧
+      w ∉ (x.cfg i).crashed) (atTime : tw = T)
     (ready : UpToDate config checks sources tw lw.st.view lw.st.state) {hd : ForkChoiceNode}
     (hdOk : lw.st.state.getHead config = .ok hd)
     (early : lw.st.state.justifiedCheckpoint.epoch ≤ callerEpoch) :
@@ -668,7 +674,7 @@ theorem justified_comparable_of_checked_direct
     anchorSlot anchorBoundary slots fits windows params incrementPositive anchorOk bounded roots
     agree selected signed callTick callerKnown callerClock upToDate atSlot headOk callerEpochOk
     inputs callLe high baseCovers covers holds tick restarts receiverKnown receiverClock
-    restartsSlots atTime ready hdOk early
+    restartsSlots receiverUp atTime ready hdOk early
     (fun stateOk totalOk targetOk ancOk finRead finAnchor after targetEpoch startOk beginOk
         ordered members quorum currentOk cpEpoch =>
       (target_eq_or_unseen_signer_direct x unforgeable noCut hclock hacts slots pins callTick

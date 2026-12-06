@@ -291,11 +291,13 @@ def TargetIncluded
         -- So two honest stores may collide instead.
         HonestCollision x limit
 
-/-! ## Receivers that hold a root
+/-! ## Receivers that hold a root or read a head
 
 A receiver is read right after a tick of its own, with every restart long enough before the tick.
 
 It is also restarted long enough before each tick of its own at a slot start up to its reading.
+
+It is up at the slot starts where a vote or a block it needs is owed to it.
 -/
 
 /-- Every restart of a validator is long enough before each of its ticks at slot starts up to `t`.
@@ -309,18 +311,48 @@ def RestartsFromSlots
     start.toNat ≤ t → ∀ j, x.lbl j = .tick w → (x.cfg (j + 1)).clock w = some start.toNat →
     RestartsBefore x GST ΔW j w
 
+/-- A validator is up at each slot start after a slot of its store's justified epoch, up to `t`.
+
+At each such slot start, its clock reads it at a step where it is known and not crashed. -/
+def UpAfterJustifiedSlots
+    (x : Framework.RealStsMulticastMultisetLog.Exec
+      (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
+    (w : ValidatorIndex) (store : Store preset fork) (t : ℕ) : Prop :=
+  ∀ slot next (start : UInt64), computeEpochAtSlot preset slot = store.justifiedCheckpoint.epoch →
+    addChecked slot 1 = .ok next → computeTimeAtSlotMs config genesisTimeMs next = .ok start →
+    start.toNat ≤ t →
+    ∃ i, (x.cfg i).clock w = some start.toNat ∧ (x.cfg i).nodes w ≠ none ∧ w ∉ (x.cfg i).crashed
+
+/-- Every up-to-date honest store in the interval has a head.
+
+Each is read right after a tick of its own, restarted long enough before it and slot-start ticks.
+
+It is up at the slot starts after the slots of its justified epoch, up to its reading. -/
+def HonestHeadsExist
+    (x : Framework.RealStsMulticastMultisetLog.Exec
+      (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
+    (GST ΔW first last : ℕ) : Prop :=
+  ∀ w k l t, x.lbl k = .tick w → RestartsBefore x GST ΔW k w →
+    (x.cfg (k + 1)).nodes w = some l → (x.cfg (k + 1)).clock w = some t →
+    RestartsFromSlots x GST ΔW w t → UpAfterJustifiedSlots x w l.st.state t → first ≤ t →
+    t ≤ last →
+    UpToDate config checks sources t l.st.view l.st.state →
+    ∃ hd, l.st.state.getHead config = .ok hd
+
 /-- Every up-to-date honest store in the interval holds the root.
 
-Each is read right after a tick of its own, restarted long enough before it.
+Each is read right after a tick of its own, restarted long enough before it and slot-start ticks.
 
-It is also restarted long enough before its ticks at slot starts up to its reading. -/
+It is up at a step where its clock reads the first time. -/
 def HonestHoldsFrom
     (x : Framework.RealStsMulticastMultisetLog.Exec
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
     (GST ΔW : ℕ) (root : Root) (first last : ℕ) : Prop :=
   ∀ w k l t, x.lbl k = .tick w → RestartsBefore x GST ΔW k w →
     (x.cfg (k + 1)).nodes w = some l → (x.cfg (k + 1)).clock w = some t →
-    RestartsFromSlots x GST ΔW w t → first ≤ t → t ≤ last →
+    RestartsFromSlots x GST ΔW w t →
+    (∃ i, (x.cfg i).clock w = some first ∧ (x.cfg i).nodes w ≠ none ∧ w ∉ (x.cfg i).crashed) →
+    first ≤ t → t ≤ last →
     UpToDate config checks sources t l.st.view l.st.state →
     ∃ block : BeaconBlock preset fork, l.st.state.blocks[root]? = some block
 
