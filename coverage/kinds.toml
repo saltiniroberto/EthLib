@@ -73,6 +73,7 @@ refinement = [
   # The delivery of honest sends and of relayed blocks and envelopes, and its users, on rsts runs.
   "EthLib.Consensus.Proofs.ForkChoice.RstsDirectDelivery",
   "EthLib.Consensus.Proofs.ForkChoice.RstsDirectBlockDelivery",
+  "EthLib.Consensus.Proofs.ForkChoice.RstsDirectVoteDelivery",
   # The justification and finality of the state transition against Casper FFG and the stake.
   "EthLib.Consensus.Proofs.Transition.FfgFinality",
   "EthLib.Consensus.Proofs.Transition.FfgFinalityChain",
