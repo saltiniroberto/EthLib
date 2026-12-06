@@ -591,13 +591,19 @@ theorem justifiedSigned_at_direct
 
 /-- Each up-to-date honest store's justified checkpoint after an epoch has an honest signer.
 
-The stores are read at steps where their clocks read within the interval.
+The stores are read right after ticks of their own, their clocks within the interval.
 
-The signer is not corrupted at a step whose wire carries its vote. -/
+The signer is up and honest throughout the Byzantine bound's window, which ends at the last time.
+
+So it is not corrupted at the store's step, whose wire carries its vote.
+
+One clock is shared by all. -/
 theorem justifiedHonestlySigned_direct
     (x : Framework.RealStsMulticastMultisetLog.Exec
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
-    {g : ForkedBeaconState preset} {epoch horizon : Epoch} {first last : ℕ}
+    (hclock : Framework.RealStsMulticastMultisetLog.ClockAtTime x.toObservedRun)
+    (hacts : Framework.RealStsMulticastMultisetLog.ActsWithinSkew 0 x.toObservedRun)
+    {g : ForkedBeaconState preset} {epoch horizon : Epoch} {windowFirst first last : ℕ}
     (anchored : getForkchoiceStore config anchorState anchorBlock = .ok anchor)
     (anchorSlot : anchorBlock.slot = anchorState.slot)
     -- The anchor's latest header must be the anchor block's, with a zero state root.
@@ -625,21 +631,33 @@ theorem justifiedHonestlySigned_direct
     -- The epoch is at or after the anchor's.
     (afterAnchor : getCurrentEpoch anchorState ≤ epoch)
     -- Byzantine stake is below two thirds wherever an honest store counts votes for a later target.
-    (byzantine : ByzantineCountedStake x epoch first last) :
+    --
+    -- Its window ends at the last time, and starts no later.
+    (ordered : windowFirst ≤ last)
+    (byzantine : ByzantineCountedStake x epoch windowFirst first last) :
     JustifiedHonestlySigned x epoch first last := by
-  intro w k l t slot known clock low high upToDate slotOk later
-  -- The checkpoint was set by one count of votes, which an honest quorum voter signed.
+  classical
+  intro w k l t slot tick known clock low high upToDate slotOk later
+  -- The store's tick is taken at the real time of its reading, within the window.
+  have clock₀ : (x.cfg k).clock w = some t :=
+    ((x.step_at k).clock_eq (by rw [tick]; intro _; simp) (by rw [tick]; simp)).symm.trans clock
+  have tickTime : x.stamp (k + 1) ≤ last := by
+    rw [(tick_at_real_time x hclock hacts clock₀ tick).1]
+    exact_mod_cast high
+  -- The checkpoint was set by one count of votes, which a quorum voter up and honest signed.
   --
   -- That voter is not corrupted at the store's step, and its vote is on the wire there.
   obtain ⟨v, honest, m, sent, data, signed, target, before⟩ := justifiedSigned_at_core x anchored
     anchorSlot anchorHeader anchorZero slots parameters delay genesis pre roots absent heldEarly
-    bounded enough terminal afterAnchor known clock high slotOk later (· ∉ (x.cfg k).adv)
+    bounded enough terminal afterAnchor known clock high slotOk later
+    (· ∈ UpHonest x windowFirst last)
     fun root base state total held shape _ epochLt _ _ _ totalOk => by
-      have bound := byzantine w k l t state total known clock low high upToDate
+      have bound := byzantine w (k + 1) l t state total known clock low high upToDate
         ⟨root, base, held, shape.imp id fun ⟨slot, childRoot, child, found, parent, le, ok⟩ =>
           ⟨checks, slot, childRoot, child, found, parent, le, ok⟩⟩ epochLt totalOk
       simpa using bound
-  exact ⟨v, k, honest, le_rfl, m, sent, data, signed, target, before⟩
+  exact ⟨v, k + 1, UpHonest.not_adv honest ordered tickTime, le_rfl, m, sent, data, signed,
+    target, before⟩
 
 /-! ## Honest supporters of a confirmed block -/
 

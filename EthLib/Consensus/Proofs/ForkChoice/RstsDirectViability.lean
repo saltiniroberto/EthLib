@@ -593,7 +593,7 @@ theorem rootViableAt_of_checked_direct
       rw [← anchorEpochOk, anchorJustified]
       exact UInt64.lt_trans callEpochs late
     -- The signer's wire step is at most the store's step right after its tick.
-    have signer := signedAll w (k + 1) l T current known clock (Nat.zero_le _) high upToDate
+    have signer := signedAll w k l T current tick known clock (Nat.zero_le _) high upToDate
       currentOk anchorLt
     obtain ⟨block, callerHeld⟩ : ∃ b, lu.st.state.blocks[root]? = some b :=
       Store.held_of_isAncestor (inputs lu tu callerKnown callerClock).2.1
@@ -817,7 +817,10 @@ private theorem viableAt_or_alternative_of_checked_call_direct
       SszType.hashTreeRoot anchorBlock.body = .ok anchorState.latestBlockHeader.bodyRoot)
     (anchorZero : anchorState.latestBlockHeader.stateRoot = Vector.replicate 32 0)
     (delay : preset.InclusionDelayPositive)
-    (byzantine : ByzantineCountedStake x anchorEpoch 0 time)
+    -- The Byzantine bound's window starts at the anchor epoch's first slot, the anchor block's.
+    {anchorTime : UInt64}
+    (anchorTimeOk : computeTimeAtSlotMs config genesisTimeMs anchorBlock.slot = .ok anchorTime)
+    (byzantine : ByzantineCountedStake x anchorEpoch anchorTime.toNat 0 time)
     (included : TargetIncluded x time)
     (quorumDrift : QuorumDriftWithin x horizon time)
     (anchorGenesis : secondsToMilliseconds anchorState.genesisTime = genesisTimeMs)
@@ -879,9 +882,25 @@ private theorem viableAt_or_alternative_of_checked_call_direct
     obtain ⟨_, -, -, -, anchorJustified, -⟩ := getForkchoiceStore_anchor anchored
     rw [← anchorEpochOk, anchorJustified]
     exact UInt64.le_refl _
-  have signedAll := justifiedHonestlySigned_direct x anchored anchorSlot anchorHeader anchorZero
-    slots parameters delay genesis pre roots absent heldEarly bounded enough terminal afterAnchor
-    byzantine
+  -- The anchor block is at or before the caller's root, so its slot starts by the call.
+  have anchorOrdered : anchorTime.toNat ≤ time := by
+    have callerReached := (reachable_direct x
+      (fun _ => Store.Reachable.anchor anchored) n u lu callerKnown).1
+    have rootFound := Store.block_ok_iff.mp blockOk
+    have anchorLe := callerReached.anchorSlot_le (UInt64.le_of_eq anchorSlot) rootFound
+    obtain ⟨current, currentOk, blocksLe, -⟩ := (forwardReachable_direct x
+      (fun _ => Store.ForwardReachable.anchor anchored) n u lu callerKnown).1.slots_le_current
+      slots (UInt64.le_of_eq anchorSlot)
+    obtain rfl := Except.ok.inj (slotOk.symm.trans currentOk)
+    obtain ⟨anchorTime', anchorTimeOk', -, anchorLeBegin⟩ := exists_timeAtSlotMs_of_le
+      (UInt64.le_trans anchorLe (blocksLe root block rootFound)) beginOk
+    rw [anchorTimeOk, Except.ok.injEq] at anchorTimeOk'
+    subst anchorTime'
+    have := UInt64.le_iff_toNat_le.mp anchorLeBegin
+    omega
+  have signedAll := justifiedHonestlySigned_direct x hclock hacts anchored anchorSlot anchorHeader
+    anchorZero slots parameters delay genesis pre roots absent heldEarly bounded enough terminal
+    afterAnchor anchorOrdered byzantine
   -- Every honest store has a head, unless stores collide or historical evidence holds.
   have signed : JustifiedHonestlySigned x anchor.justifiedCheckpoint.epoch 0 time :=
     anchorEpochOk ▸ signedAll

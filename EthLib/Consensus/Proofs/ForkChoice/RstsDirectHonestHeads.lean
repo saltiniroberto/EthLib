@@ -320,7 +320,7 @@ private theorem justifiedState_or_evidence_direct
   obtain ⟨current, currentOk, -, -⟩ := (forward (k + 1) w l known).1.slots_le_current slots
     anchorLe
   obtain ⟨v, i, honestI, iLe, m, sent, data, member, target, before⟩ :=
-    signed w (k + 1) l t current known clock (Nat.zero_le _) hk upToDate currentOk later
+    signed w k l t current acts known clock (Nat.zero_le _) hk upToDate currentOk later
   -- It signed that vote where it was up, at a duty.
   obtain ⟨k', k'Lt, lv', t', knownV', clockV', upV', duty⟩ :=
     exists_maySign_up_of_signed_direct x unforgeable sent member honestI

@@ -134,7 +134,9 @@ def HonestTargetVotes
 
 /-- Each up-to-date honest store whose justified checkpoint is after an epoch has an honest signer.
 
-The stores are those at steps where their own clocks read from the first time to the last.
+The stores are those read right after a tick of their own.
+
+Their own clocks read from the first time to the last.
 
 The signer is not corrupted at a step whose wire carries its vote.
 
@@ -143,29 +145,32 @@ def JustifiedHonestlySigned
     (x : Framework.RealStsMulticastMultisetLog.Exec
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
     (epoch : Epoch) (first last : ℕ) : Prop :=
-  ∀ w k l t (slot : Slot), (x.cfg k).nodes w = some l → (x.cfg k).clock w = some t →
-    first ≤ t → t ≤ last →
+  ∀ w k l t (slot : Slot), x.lbl k = .tick w → (x.cfg (k + 1)).nodes w = some l →
+    (x.cfg (k + 1)).clock w = some t → first ≤ t → t ≤ last →
     UpToDate config checks sources t l.st.view l.st.state →
     l.st.state.getCurrentSlot config = .ok slot →
     epoch < l.st.state.justifiedCheckpoint.epoch →
     -- A validator not corrupted there signed a vote with that checkpoint as its target.
     --
     -- The vote is of a slot before the store's current slot, in a message on the wire by then.
-    ∃ v i, v ∉ (x.cfg i).adv ∧ x.stamp i ≤ x.stamp k ∧ ∃ m ∈ sentOf (x.cfg i), ∃ data,
+    ∃ v i, v ∉ (x.cfg i).adv ∧ x.stamp i ≤ x.stamp (k + 1) ∧ ∃ m ∈ sentOf (x.cfg i), ∃ data,
       (v, data) ∈ statements config checks anchorState anchorBlock m ∧
       data.target = l.st.state.justifiedCheckpoint ∧ data.slot < slot
 
 /-! ## Stake counted by honest stores -/
 
+open Classical in
 /-- Byzantine stake is below two thirds of the total in each state that counts later votes.
 
 The states are those where an up-to-date honest store counts votes, its clock within the interval.
 
-The Byzantine validators are those corrupted at the store's step. -/
+The Byzantine validators are those not up and honest throughout a window.
+
+The window runs from `windowFirst` to `last`. -/
 def ByzantineCountedStake
     (x : Framework.RealStsMulticastMultisetLog.Exec
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
-    (epoch : Epoch) (first last : ℕ) : Prop :=
+    (epoch : Epoch) (windowFirst first last : ℕ) : Prop :=
   ∀ w k l t (state : BeaconState preset fork) (total : Gwei),
     (x.cfg k).nodes w = some l → (x.cfg k).clock w = some t → first ≤ t → t ≤ last →
     UpToDate config checks sources t l.st.view l.st.state →
@@ -173,10 +178,11 @@ def ByzantineCountedStake
     CountedState l.st.state config state → epoch < getCurrentEpoch state →
     -- The total is the active balance of the state's epoch.
     getTotalActiveBalance state = .ok total →
-    -- The Byzantine stake is that of the quorum voters corrupted at the step.
+    -- The Byzantine stake is that of the quorum voters not up and honest throughout the window.
     --
     -- The quorum voters are the unslashed validators active in the state's epoch or the one before.
-    3 * stake (fun v => balanceAt state v.toNat) {v ∈ quorumVoters state | v ∈ (x.cfg k).adv} <
+    3 * stake (fun v => balanceAt state v.toNat)
+        {v ∈ quorumVoters state | v ∉ UpHonest x windowFirst last} <
       2 * total.toNat
 
 /-- Every honest checkpoint state read up to a time has active stake at most the cap.

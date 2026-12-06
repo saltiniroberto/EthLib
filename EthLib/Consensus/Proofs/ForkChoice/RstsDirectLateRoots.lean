@@ -187,7 +187,7 @@ private theorem late_justified_not_in_call_epoch_direct
       (not_honestCollision_of_agree_direct agree)
   -- The justification's own signer.
   obtain ⟨v, i, honest, -, m, sent, data, member, target, dataBefore⟩ :=
-    signed w (k + 1) lw tw current receiverKnown receiverClock (Nat.zero_le _) receiverBound
+    signed w k lw tw current receiverTick receiverKnown receiverClock (Nat.zero_le _) receiverBound
       ready currentOk afterAnchor
   obtain ⟨k', -, lv, tv, signerKnown, signerClock, duty⟩ :=
     exists_maySign_of_signed_direct x unforgeable sent member honest
@@ -404,7 +404,7 @@ private theorem late_justified_le_root_direct
     obtain ⟨_, _, _, _, justified, _⟩ := getForkchoiceStore_anchor anchorStore
     rw [← anchorOk, justified]
   obtain ⟨v, i, honest, -, m, sent, data, member, target, before⟩ :=
-    signed w (k + 1) lw tw current receiverKnown receiverClock (Nat.zero_le _) receiverBound
+    signed w k lw tw current receiverTick receiverKnown receiverClock (Nat.zero_le _) receiverBound
       ready currentOk (by rw [anchorEpochEq]; exact UInt64.lt_trans anchorBefore afterCall)
   obtain ⟨k', -, lv, tv, signerKnown, signerClock, duty⟩ :=
     exists_maySign_of_signed_direct x unforgeable sent member honest

@@ -431,7 +431,7 @@ private theorem justified_comparable_of_pin_direct
     exact UInt64.not_le.mpr baseStrict (sr.anchorSlot_le (UInt64.le_of_eq anchorSlot) sk)
   -- An honest signer of the justified checkpoint places its block at its epoch boundary.
   obtain ⟨v, i, honest, iLe, m, sent, data, member, target, dataBefore⟩ :=
-    signed w (k + 1) lw tw current receiverKnown receiverClock (Nat.zero_le _) kBound ready
+    signed w k lw tw current tick receiverKnown receiverClock (Nat.zero_le _) kBound ready
       currentOk afterAnchor
   obtain ⟨k', k'Lt, lv, tv, signerKnown, signerClock, duty⟩ :=
     exists_maySign_of_signed_direct x unforgeable sent member honest
