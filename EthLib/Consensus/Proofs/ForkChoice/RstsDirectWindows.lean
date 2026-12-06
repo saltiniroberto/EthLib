@@ -681,7 +681,7 @@ private theorem justified_descends_of_signer_direct
     (headOk : lw.st.state.getHead config = .ok head)
     (currentOk : lw.st.state.getCurrentSlot config = .ok current)
     (later : callEpoch < lw.st.state.justifiedCheckpoint.epoch)
-    (signer : ∃ v i, v ∉ (x.cfg i).adv ∧ x.stamp i ≤ tw ∧ ∃ m ∈ sentOf (x.cfg i),
+    (signer : ∃ v i, v ∉ (x.cfg i).adv ∧ x.stamp i ≤ x.stamp k ∧ ∃ m ∈ sentOf (x.cfg i),
       ∃ data, (v, data) ∈ statements config checks anchorState anchorBlock m ∧
         data.target = lw.st.state.justifiedCheckpoint ∧ data.slot < current) :
     lw.st.state.isAncestor

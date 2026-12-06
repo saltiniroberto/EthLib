@@ -900,7 +900,7 @@ theorem quorum_of_count_direct
       lu.st.state.getCheckpointBlock head target.epoch = .ok target.root ∧
       (∀ v ∈ voters, v ∉ (x.cfg n).adv ∧
         v ∈ (getActiveValidatorIndices state (getCurrentEpoch state)).toFinset ∧
-        (SignsTarget x v target tu ∨ v ∉ participants)) ∧
+        (SignsTarget x v target (x.stamp n) ∨ v ∉ participants)) ∧
       3 * support.toNat + margin ≤ 3 * stake (fun v => balanceAt state v.toNat) voters := by
   have supportRead := supportOk
   simp only [Store.computeHonestFfgSupportForCurrentTarget, bind_ok_iff, mapError_ok_iff]
@@ -959,7 +959,7 @@ theorem quorum_of_no_conflicting_checkpoint_direct
         lu.st.state.getCheckpointBlock head target.epoch = .ok target.root ∧
         (∀ v ∈ voters, v ∉ (x.cfg n).adv ∧
           v ∈ (getActiveValidatorIndices state (getCurrentEpoch state)).toFinset ∧
-          (SignsTarget x v target tu ∨ v ∉ participants)) ∧
+          (SignsTarget x v target (x.stamp n) ∨ v ∉ participants)) ∧
         total.toNat + margin < 3 * stake (fun v => balanceAt state v.toNat) voters := by
   obtain ⟨target, targetOk, _⟩ := bind_ok_iff.mp checked
   rcases (Store.willNoConflictingCheckpointBeJustified_eq_ok_true_iff targetOk).mp checked with
@@ -1004,7 +1004,7 @@ theorem quorum_of_current_target_direct
       lu.st.state.getCheckpointBlock head target.epoch = .ok target.root ∧
       (∀ v ∈ voters, v ∉ (x.cfg n).adv ∧
         v ∈ (getActiveValidatorIndices state (getCurrentEpoch state)).toFinset ∧
-        (SignsTarget x v target tu ∨ v ∉ participants)) ∧
+        (SignsTarget x v target (x.stamp n) ∨ v ∉ participants)) ∧
       2 * total.toNat + margin ≤ 3 * stake (fun v => balanceAt state v.toNat) voters := by
   obtain ⟨state, total, support, _, _, stateOk, totalOk, supportOk, -, -, -⟩ :=
     Store.willCurrentTargetBeJustified_eq_ok_true_iff.mp justified

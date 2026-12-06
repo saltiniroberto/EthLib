@@ -38,7 +38,7 @@ The bound is on the real time of a step whose wire carries the message. -/
 def SignsTarget
     (x : Framework.RealStsMulticastMultisetLog.Exec
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
-    (v : ValidatorIndex) (target : Checkpoint) (last : ℕ) : Prop :=
+    (v : ValidatorIndex) (target : Checkpoint) (last : ℝ) : Prop :=
   ∃ k, x.stamp k ≤ last ∧ ∃ m ∈ sentOf (x.cfg k), ∃ data,
     (v, data) ∈ statements config checks anchorState anchorBlock m ∧ data.target = target
 
@@ -46,7 +46,7 @@ def SignsTarget
 
 Each counted validator is active and not corrupted at the step, measured in the pulled-up state.
 
-It signs the target by the validator's own clock there, or lies outside the past committees.
+It signs the target by the real time of that step, or lies outside the past committees.
 
 Three times their stake covers three times the computed support plus `margin`. -/
 def HonestTargetVotes
@@ -65,7 +65,7 @@ def HonestTargetVotes
     ∃ voters : Finset ValidatorIndex,
       (∀ v ∈ voters, v ∉ (x.cfg n).adv ∧
         v ∈ (getActiveValidatorIndices state (getCurrentEpoch state)).toFinset ∧
-        (SignsTarget x v target t ∨ v ∉ participants)) ∧
+        (SignsTarget x v target (x.stamp n) ∨ v ∉ participants)) ∧
       3 * support.toNat + margin ≤ 3 * stake (fun v => balanceAt state v.toNat) voters
 
 /-- Each up-to-date honest store whose justified checkpoint is after an epoch has an honest signer.
@@ -74,7 +74,7 @@ The stores are those at steps where their own clocks read from the first time to
 
 The signer is not corrupted at a step whose wire carries its vote.
 
-The real time of that step is at most the reading of the store's own clock. -/
+The real time of that step is at most the real time of the store's step. -/
 def JustifiedHonestlySigned
     (x : Framework.RealStsMulticastMultisetLog.Exec
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
@@ -87,7 +87,7 @@ def JustifiedHonestlySigned
     -- A validator not corrupted there signed a vote with that checkpoint as its target.
     --
     -- The vote is of a slot before the store's current slot, in a message on the wire by then.
-    ∃ v i, v ∉ (x.cfg i).adv ∧ x.stamp i ≤ t ∧ ∃ m ∈ sentOf (x.cfg i), ∃ data,
+    ∃ v i, v ∉ (x.cfg i).adv ∧ x.stamp i ≤ x.stamp k ∧ ∃ m ∈ sentOf (x.cfg i), ∃ data,
       (v, data) ∈ statements config checks anchorState anchorBlock m ∧
       data.target = l.st.state.justifiedCheckpoint ∧ data.slot < slot
 
