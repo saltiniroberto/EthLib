@@ -2421,4 +2421,99 @@ theorem deadline_le_of_clocks (x : Exec (P.toRsts start))
   push_cast at cast
   linarith
 
+/-- Every restart of a validator before a step is long enough before it.
+
+The real time of the step is at least `ΔW` after the restart, or after `GST` if that is later.
+
+Its coming online is one of its restarts. -/
+def RestartsBefore (x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start))
+    (GST ΔW : ℕ) (k : ℕ) (u : ν) : Prop :=
+  ∀ l keep, l < k → x.lbl l = .restart u keep →
+    max (x.stamp (l + 1)) (GST : ℝ) + ΔW ≤ x.stamp (k + 1)
+
+/-- The delivery to a validator at its ticks, and its delivery again after each of its restarts.
+
+The delay counts from the real time of the sending, or from `GST` if that is later.
+
+The delay after a restart is `ΔW`, counted in the same way from the real time of the restart. -/
+abbrev Delivery (x : Framework.RealStsMulticastMultisetLog.Exec (P.toRsts start))
+    (GST Δ ΔW : ℕ) : Prop :=
+  Framework.RealStsMulticastMultisetLog.NetworkSynchrony
+      Framework.RealStsMulticastMultisetLog.TickStep
+      (Framework.RealStsMulticastMultisetLog.syncDeadline (GST : ℝ) (fun _ => (Δ : ℝ)))
+      x.toObservedRun ∧
+    Framework.RealStsMulticastMultisetLog.CatchUpAfterRestart
+      Framework.RealStsMulticastMultisetLog.TickStep
+      (Framework.RealStsMulticastMultisetLog.syncDeadline (GST : ℝ) (fun _ => (Δ : ℝ)))
+      (Framework.RealStsMulticastMultisetLog.syncDeadline (GST : ℝ) (fun _ => (ΔW : ℝ)))
+      x.toObservedRun
+
+open Framework.RealStsMulticastMultisetLog in
+/-- A validator that ticks at a step and is not restarted since an earlier step is up in between.
+
+It is not crashed, since only a restart takes a validator out of the crashed set.
+
+Its state is known, since only a restart brings a validator online. -/
+theorem upBetween_of_no_restart (x : Exec (P.toRsts start)) {n k : ℕ} {u : ν} (le : n ≤ k)
+    (acts : x.lbl k = .tick u)
+    (noRestart : ∀ l keep, n ≤ l → l < k → x.lbl l ≠ .restart u keep) :
+    UpBetween x.toObservedRun n k u := by
+  have hstep := x.step k
+  rw [acts] at hstep
+  obtain ⟨-, upK, lk, -, hlk, -⟩ := hstep.up_honest (v := u) (.inl rfl)
+  have knownK : (x.cfg k).nodes u ≠ none := by rw [← getElem_config_eq_nodes, hlk]; simp
+  have knownN : (x.cfg n).nodes u ≠ none := by
+    intro unknown
+    obtain ⟨m, mk, t, online⟩ := exists_comesOnlineAt_of_nodes x k u knownK
+    obtain ⟨⟨keep, restart⟩, -, -⟩ := comesOnlineAt_spec online
+    by_cases nm : n ≤ m
+    · exact noRestart m keep nm mk restart
+    · exact nodes_ne_none_between x (Nat.succ_le_of_lt (Nat.lt_of_not_le nm)) le online.2.1
+        knownK unknown
+  intro s ns sk
+  refine ⟨fun crashedS => upK ?_, nodes_ne_none_between x ns sk knownN knownK⟩
+  have stays : ∀ s', s ≤ s' → s' ≤ k → u ∈ (x.cfg s').crashed := by
+    intro s' hs'
+    induction s', hs' using Nat.le_induction with
+    | base => exact fun _ => crashedS
+    | succ s' hss ih =>
+      intro hs'k
+      exact (x.step_at s').mem_crashed (ih (Nat.le_of_succ_le hs'k))
+        (fun keep => noRestart s' keep (ns.trans hss) hs'k)
+  exact stays k sk le_rfl
+
+open Framework.RealStsMulticastMultisetLog in
+/-- **The delivery of an honest send, under the delivery after restarts.**
+
+A validator sends a message to all at its tick, and another validator ticks at a later step.
+
+The tick is late enough after the sending, and after each restart of the receiver before it.
+
+Then the message is in the receiver's own record of its view, if its state is known there. -/
+theorem mem_record_of_send_of_delivery (x : Exec (P.toRsts start)) {GST Δ ΔW : ℕ}
+    (pos : 0 < Δ) (delivery : Delivery x GST Δ ΔW)
+    {n k : ℕ} {v u : ν} {m : μ} (tick : x.lbl n = .tick v)
+    (onWire : (⟨m, .all⟩ : Addressed ν μ).sign v ∈ (x.cfg (n + 1)).sent - (x.cfg n).sent)
+    (acts : x.lbl k = .tick u) (restarts : RestartsBefore x GST ΔW k u)
+    (late : max (x.stamp (n + 1)) (GST : ℝ) + Δ ≤ x.stamp (k + 1))
+    {l : Local ν μ (RstsState σ μ)} (known : (x.cfg k).nodes u = some l) :
+    m ∈ l.st.view := by
+  have due : DueBy (syncDeadline (GST : ℝ) (fun _ => (Δ : ℝ))) x.toObservedRun n
+      ((⟨m, .all⟩ : Addressed ν μ).sign v) (x.stamp (k + 1)) := ⟨onWire, late⟩
+  have before : n < k := lt_of_dueBy x pos due
+  by_cases restarted : ∃ (r : ℕ) (keep : Bool), n < r ∧ r < k ∧ x.lbl r = .restart u keep
+  · -- After a restart since the sending, the delivery again after a restart gives it.
+    obtain ⟨j, jk, delivered, -⟩ := delivery.2 k u acts n ((⟨m, .all⟩ : Addressed ν μ).sign v)
+      before trivial restarted due (fun r keep _ rk hr => restarts r keep rk hr)
+    exact mem_record_of_deliver_before x delivered jk known
+  · -- With no restart since the sending the receiver is up, and the delivery at its ticks gives it.
+    have noRestart : ∀ r keep, n ≤ r → r < k → x.lbl r ≠ .restart u keep := by
+      intro r keep nr rk hr
+      rcases Nat.lt_or_eq_of_le nr with nr | rfl
+      · exact restarted ⟨r, keep, nr, rk, hr⟩
+      · rw [tick] at hr
+        cases hr
+    exact mem_record_of_send x pos delivery.1 tick onWire acts
+      (upBetween_of_no_restart x (Nat.le_of_lt before) acts noRestart) late known
+
 end EthLib.Consensus.Models.Network
