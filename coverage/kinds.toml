@@ -74,6 +74,7 @@ refinement = [
   "EthLib.Consensus.Proofs.ForkChoice.RstsDirectDelivery",
   "EthLib.Consensus.Proofs.ForkChoice.RstsDirectBlockDelivery",
   "EthLib.Consensus.Proofs.ForkChoice.RstsDirectVoteDelivery",
+  "EthLib.Consensus.Proofs.ForkChoice.RstsDirectHistoricalReads",
   # The justification and finality of the state transition against Casper FFG and the stake.
   "EthLib.Consensus.Proofs.Transition.FfgFinality",
   "EthLib.Consensus.Proofs.Transition.FfgFinalityChain",
