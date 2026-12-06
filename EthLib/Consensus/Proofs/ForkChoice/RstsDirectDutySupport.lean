@@ -497,7 +497,9 @@ open Framework.RealStsMulticastMultisetLog Classical in
 
 The receiver is read right after a tick at the epoch's end or later, up where votes are owed.
 
-The majority counts voters not corrupted at the tick, online by the first time, up at deadlines.
+The majority counts voters up and honest from the first time to the reading, up at deadlines.
+
+Each came online by the first time.
 
 Otherwise two honest stores up to the receiver's reading collide on a block. -/
 private theorem isAncestor_getHead_of_duty_epoch_core_direct
@@ -570,14 +572,16 @@ private theorem isAncestor_getHead_of_duty_epoch_core_direct
         computeTimeAtSlotMs config genesisTimeMs following = .ok start →
         ∃ i, (x.cfg i).clock w = some start.toNat ∧ (x.cfg i).nodes w ≠ none ∧
           w ∉ (x.cfg i).crashed) ∧
-      -- The counted voters are not corrupted at the receiver's tick and came online by then.
+      -- The counted voters are up and honest from the first time to the receiver's reading.
+      --
+      -- They came online by the first time.
       --
       -- Each has a duty in the epoch and is up at a step where its clock reads the deadline.
       Models.stake (fun v => balanceAt state v.toNat)
           ((unslashedActiveBalances state).map (·.1)).toFinset +
           lk.st.state.boostScore config <
         2 * Models.stake (fun v => balanceAt state v.toNat)
-          {v ∈ ((unslashedActiveBalances state).map (·.1)).toFinset | v ∉ (x.cfg k).adv ∧
+          {v ∈ ((unslashedActiveBalances state).map (·.1)).toFinset | v ∈ UpHonest x first time ∧
             ((∃ o t₁, ComesOnlineAt x v o t₁ ∧ t₁ ≤ first) ∧
             ∃ slot committeeIndex, begin ≤ slot ∧ slot < next ∧
               assignment.committee v slot = some committeeIndex ∧
@@ -607,8 +611,24 @@ private theorem isAncestor_getHead_of_duty_epoch_core_direct
   obtain ⟨parent, parentOk, _⟩ := parentRead
   obtain ⟨epoch, begin, next, beginTime, endTime, beginOk, nextOk, beginTimeOk, endTimeOk,
     fresh, complete, votes, upBefore, upAt, majority⟩ := margin
+  -- The receiver's tick is at the real time of its reading, which ends the counted voters' window.
+  have clock₀ : (x.cfg k).clock w = some time :=
+    ((x.step_at k).clock_eq (by rw [acts]; intro _; simp) (by rw [acts]; simp)).symm.trans
+      receiverClock
+  have tickTime := (tick_at_real_time x hclock hacts clock₀ acts).2
+  -- The window starts by the epoch's first slot start, which is before its end.
+  obtain ⟨beginTime', beginTimeOk', -, beginLe⟩ := exists_timeAtSlotMs_of_le (slot := begin)
+    (UInt64.le_iff_toNat_le.mpr (by have := addChecked_ok_iff.mp nextOk; omega)) endTimeOk
+  rw [beginTimeOk, Except.ok.injEq] at beginTimeOk'
+  subst beginTime'
+  have ordered : first ≤ time := by
+    have := UInt64.le_iff_toNat_le.mp beginLe
+    omega
+  -- So each counted voter is not corrupted at the tick.
+  have honestAt : ∀ v ∈ UpHonest x first time, v ∉ (x.cfg k).adv := fun _ member =>
+    UpHonest.not_adv member ordered tickTime
   have supported : ∀ v ∈ ((unslashedActiveBalances state).map (·.1)).toFinset,
-      v ∈ {v | v ∉ (x.cfg k).adv} →
+      v ∈ UpHonest x first time →
       ((∃ o t₁, ComesOnlineAt x v o t₁ ∧ t₁ ≤ first) ∧
         ∃ slot committeeIndex, begin ≤ slot ∧ slot < next ∧
           assignment.committee v slot = some committeeIndex ∧
@@ -621,11 +641,11 @@ private theorem isAncestor_getHead_of_duty_epoch_core_direct
       noCut slots admitted fits prompt anchored anchorSlot anchorBoundary chain nonzero votes
       beginOk nextOk beginTimeOk endTimeOk fresh complete safe online started upBefore upAt acts
       restarts receiverKnown receiverClock restartsAt restartsBefore upToDate known
-      (fun j lj tj le knownJ _ _ _ => Or.inl (rootFinal j le lj knownJ)) honest active
+      (fun j lj tj le knownJ _ _ _ => Or.inl (rootFinal j le lj knownJ)) (honestAt v honest) active
       voterOnline voterStarted duty with support | found
     · exact support.resolve_right covered
     · exact False.elim (collision found)
-  apply Store.isAncestor_getHead_of_duty_support (J := {v | v ∉ (x.cfg k).adv})
+  apply Store.isAncestor_getHead_of_duty_support (J := UpHonest x first time)
     (fun v => (∃ o t₁, ComesOnlineAt x v o t₁ ∧ t₁ ≤ first) ∧
       ∃ slot committeeIndex, begin ≤ slot ∧ slot < next ∧
         assignment.committee v slot = some committeeIndex ∧
@@ -640,7 +660,7 @@ private theorem isAncestor_getHead_of_duty_epoch_core_direct
     (fun _ => Store.ForwardReachable.anchor anchored) (k + 1) w lk receiverKnown).1
   obtain ⟨current, currentOk, _, _⟩ := forward.slots_le_current slots (UInt64.le_of_eq anchorSlot)
   obtain ⟨v, member⟩ : Finset.Nonempty
-      {v ∈ ((unslashedActiveBalances state).map (·.1)).toFinset | v ∉ (x.cfg k).adv ∧
+      {v ∈ ((unslashedActiveBalances state).map (·.1)).toFinset | v ∈ UpHonest x first time ∧
         ((∃ o t₁, ComesOnlineAt x v o t₁ ∧ t₁ ≤ first) ∧
         ∃ slot committeeIndex, begin ≤ slot ∧ slot < next ∧
           assignment.committee v slot = some committeeIndex ∧
@@ -660,7 +680,9 @@ open Framework.RealStsMulticastMultisetLog Classical in
 
 Finalized-prefix compatibility is assumed only for checkpoints up to the horizon of honest epochs.
 
-The majority counts voters not corrupted at the tick, online by the first time, up at deadlines.
+The majority counts voters up and honest from the first time to the reading, up at deadlines.
+
+Each came online by the first time.
 
 Otherwise two honest stores up to the receiver's reading collide on a block. -/
 theorem isAncestor_getHead_of_duty_epoch_direct
@@ -744,14 +766,16 @@ theorem isAncestor_getHead_of_duty_epoch_direct
         computeTimeAtSlotMs config genesisTimeMs following = .ok start →
         ∃ i, (x.cfg i).clock w = some start.toNat ∧ (x.cfg i).nodes w ≠ none ∧
           w ∉ (x.cfg i).crashed) ∧
-      -- The counted voters are not corrupted at the receiver's tick and came online by then.
+      -- The counted voters are up and honest from the first time to the receiver's reading.
+      --
+      -- They came online by the first time.
       --
       -- Each has a duty in the epoch and is up at a step where its clock reads the deadline.
       Models.stake (fun v => balanceAt state v.toNat)
           ((unslashedActiveBalances state).map (·.1)).toFinset +
           lk.st.state.boostScore config <
         2 * Models.stake (fun v => balanceAt state v.toNat)
-          {v ∈ ((unslashedActiveBalances state).map (·.1)).toFinset | v ∉ (x.cfg k).adv ∧
+          {v ∈ ((unslashedActiveBalances state).map (·.1)).toFinset | v ∈ UpHonest x first time ∧
             ((∃ o t₁, ComesOnlineAt x v o t₁ ∧ t₁ ≤ first) ∧
             ∃ slot committeeIndex, begin ≤ slot ∧ slot < next ∧
               assignment.committee v slot = some committeeIndex ∧
@@ -854,14 +878,16 @@ theorem isAncestor_getHead_of_duty_epoch_or_accountable_direct
         computeTimeAtSlotMs config genesisTimeMs following = .ok start →
         ∃ i, (x.cfg i).clock w = some start.toNat ∧ (x.cfg i).nodes w ≠ none ∧
           w ∉ (x.cfg i).crashed) ∧
-      -- The counted voters are not corrupted at the receiver's tick and came online by then.
+      -- The counted voters are up and honest from the first time to the receiver's reading.
+      --
+      -- They came online by the first time.
       --
       -- Each has a duty in the epoch and is up at a step where its clock reads the deadline.
       Models.stake (fun v => balanceAt state v.toNat)
           ((unslashedActiveBalances state).map (·.1)).toFinset +
           lk.st.state.boostScore config <
         2 * Models.stake (fun v => balanceAt state v.toNat)
-          {v ∈ ((unslashedActiveBalances state).map (·.1)).toFinset | v ∉ (x.cfg k).adv ∧
+          {v ∈ ((unslashedActiveBalances state).map (·.1)).toFinset | v ∈ UpHonest x first time ∧
             ((∃ o t₁, ComesOnlineAt x v o t₁ ∧ t₁ ≤ first) ∧
             ∃ slot committeeIndex, begin ≤ slot ∧ slot < next ∧
               assignment.committee v slot = some committeeIndex ∧
