@@ -74,15 +74,18 @@ private theorem exists_attestation_of_latestMessages_direct
   exact ⟨attestation, targetEq, origin,
     n, le_rfl, m, view_subset_sentOf x callerKnown seen, attestation.data, signed, targetEq⟩
 
+open Classical in
 /-- The bounds on stake that buy the honest count of a head, read in a store at a step.
 
-The Byzantine validators are those corrupted at the step, as are the dishonest outside voters.
+The honest validators are those up and honest throughout the window from `first` to `last`.
+
+The Byzantine validators are the others, as are the dishonest outside voters.
 
 The store read is the validator's own, at a step where it is known. -/
 def TargetCountBounds
     (x : Framework.RealStsMulticastMultisetLog.Exec
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
-    (margin : ℕ) (u : ValidatorIndex) (n : ℕ) (head : Root) : Prop :=
+    (first last : ℕ) (margin : ℕ) (u : ValidatorIndex) (n : ℕ) (head : Root) : Prop :=
   ∀ l, (x.cfg n).nodes u = some l →
   ∀ (state : BeaconState preset fork) (total soFar : Gwei) (slot epochStart lastSlot : Slot)
     (participants : Std.TreeSet ValidatorIndex),
@@ -98,7 +101,7 @@ def TargetCountBounds
     --
     -- Those members are in the committees of the epoch so far.
     ByzantineStakeAtMost (fun v => balanceAt state v.toNat)
-      (Store.activeMembers state participants) {v | v ∉ (x.cfg n).adv}
+      (Store.activeMembers state participants) (UpHonest x first last)
       config.CONFIRMATION_BYZANTINE_THRESHOLD.toNat 100 ∧
     -- The honest validators of the slots still to come hold what the rule counts for them.
     --
@@ -107,11 +110,13 @@ def TargetCountBounds
         (100 - config.CONFIRMATION_BYZANTINE_THRESHOLD.toNat)) + margin ≤
       3 * stake (fun v => balanceAt state v.toNat)
         {v ∈ ((unslashedActiveBalances state).map (·.1)).toFinset |
-          v ∉ participants ∧ v ∉ (x.cfg n).adv}
+          v ∉ participants ∧ v ∈ UpHonest x first last}
 
 /-- A bound on the Byzantine stake gives the honest count of the head of a known store.
 
-The voters are not corrupted at the store's step, and the store's clock reads at most the limit.
+The voters are up and honest throughout a window that reaches the call, a tick of the caller.
+
+The store's clock reads at most the limit, and one clock is shared by all.
 
 No crash cuts a reaction, and signatures of honest validators are not forged on the run. -/
 theorem honestTargetVotes_of_byzantineStakeAtMost_direct
@@ -119,6 +124,8 @@ theorem honestTargetVotes_of_byzantineStakeAtMost_direct
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
     (unforgeable : UnforgeableOnRun x)
     (noCut : Framework.RealStsMulticastMultisetLog.NoCrashDuring x.toObservedRun)
+    (hclock : Framework.RealStsMulticastMultisetLog.ClockAtTime x.toObservedRun)
+    (hacts : Framework.RealStsMulticastMultisetLog.ActsWithinSkew 0 x.toObservedRun)
     (anchored : getForkchoiceStore config anchorState anchorBlock = .ok anchor)
     (anchorSlot : anchorBlock.slot ≤ anchorState.slot)
     (sound : Invariant anchorState) (maxAligned : MaxEffectiveBalancesAligned preset)
@@ -128,13 +135,14 @@ theorem honestTargetVotes_of_byzantineStakeAtMost_direct
     (ring : preset.MIN_SEED_LOOKAHEAD.toNat + 1 < preset.EPOCHS_PER_HISTORICAL_VECTOR.toNat)
     {limit : ℕ} (stale : StaleHeadVotersInWindow x limit)
     (increment : preset.EFFECTIVE_BALANCE_INCREMENT.toNat % 100 = 0)
-    {margin : ℕ} {u : ValidatorIndex} {n : ℕ}
+    {margin : ℕ} {u : ValidatorIndex} {n : ℕ} (callTick : x.lbl n = .tick u)
     {lu : Framework.RealStsMulticastMultisetLog.Local _ _ _}
     (callerKnown : (x.cfg n).nodes u = some lu) {tu : ℕ}
     (callerClock : (x.cfg n).clock u = some tu) (bounded : tu ≤ limit)
+    {first last : ℕ} (ordered : first ≤ last) (within : tu ≤ last)
     {head : Root} (headOk : ∃ node, lu.st.state.getHead config = .ok node ∧ node.root = head)
-    (bounds : TargetCountBounds x margin u n head) :
-    HonestTargetVotes x margin u n head := by
+    (bounds : TargetCountBounds x first last margin u n head) :
+    HonestTargetVotes x first last margin u n head := by
   classical
   intro l t known _ state support target slot epochStart lastSlot participants stateOk supportOk
     targetOk slotOk startOk lastOk participantsOk
@@ -150,10 +158,16 @@ theorem honestTargetVotes_of_byzantineStakeAtMost_direct
   have aligned := ((reachable_direct x (fun _ => Store.Reachable.anchor anchored) n u lu
     callerKnown).1).getPulledUpHeadState_aligned sound maxAligned stateOk
   -- Each equivocator that the store lists is corrupted at the store's step.
-  have dishonest : ∀ v ∈ lu.st.state.equivocatingIndices, v ∈ (x.cfg n).adv :=
+  have corrupted : ∀ v ∈ lu.st.state.equivocatingIndices, v ∈ (x.cfg n).adv :=
     equivocatingIndices_honest_direct x unforgeable noCut slots (fun v member => by
       rw [Store.getForkchoiceStore_equivocatingIndices anchored] at member
       simp at member) n callerKnown
+  -- The call is a tick of the caller, taken at the real time of its reading, within the window.
+  have callTime : x.stamp n ≤ last :=
+    (tick_at_real_time x hclock hacts callerClock callTick).2.trans (by exact_mod_cast within)
+  -- So each equivocator is outside the window's honest set.
+  have dishonest : ∀ v ∈ lu.st.state.equivocatingIndices, v ∉ UpHonest x first last :=
+    fun v member honest => UpHonest.not_adv honest ordered callTime (corrupted v member)
   obtain ⟨counted, countedOk, _, scoreEq⟩ :=
     Store.getCurrentTargetScore_eq_stake stateOk targetOk totalOk scoreOk
   let scored := counted.toFinset.filter fun index => (match
@@ -163,8 +177,8 @@ theorem honestTargetVotes_of_byzantineStakeAtMost_direct
         (lu.st.state.getCheckpointForBlock message.root
           (getLatestMessageEpoch preset message)).toOption = some target)) = true
   let outside := {v ∈ ((unslashedActiveBalances state).map (·.1)).toFinset |
-    v ∉ participants ∧ v ∉ (x.cfg n).adv}
-  let honest := scored.filter (· ∉ (x.cfg n).adv)
+    v ∉ participants ∧ v ∈ UpHonest x first last}
+  let honest := scored.filter (· ∈ UpHonest x first last)
   have totalRead := totalOk
   simp only [getTotalActiveBalance, bind_ok_iff] at totalRead
   obtain ⟨active, activeOk, _⟩ := totalRead
@@ -226,16 +240,16 @@ theorem honestTargetVotes_of_byzantineStakeAtMost_direct
       fun _ member => Store.mem_activeMembers.mp member)
       (fun _ _ => Nat.mod_eq_zero_of_dvd
         (dvd_balanceAt_of_aligned aligned (Nat.dvd_of_mod_eq_zero increment) _))
-  have badIn : scored.filter (· ∈ (x.cfg n).adv) ∪
+  have badIn : scored.filter (· ∉ UpHonest x first last) ∪
       lu.st.state.equivocatorsOf state participants ⊆
-      (Store.activeMembers state participants).filter (· ∈ (x.cfg n).adv) := by
+      (Store.activeMembers state participants).filter (· ∉ UpHonest x first last) := by
     intro v member
     rcases Finset.mem_union.mp member with member | member
     · exact Finset.mem_filter.mpr ⟨scoredIn (Finset.mem_filter.mp member).1,
         (Finset.mem_filter.mp member).2⟩
     · have parts := Finset.mem_filter.mp member
       exact Finset.mem_filter.mpr ⟨parts.1, dishonest v parts.2⟩
-  have apart : Disjoint (scored.filter (· ∈ (x.cfg n).adv))
+  have apart : Disjoint (scored.filter (· ∉ UpHonest x first last))
       (lu.st.state.equivocatorsOf state participants) := by
     apply Finset.disjoint_left.mpr
     intro v member equiv
@@ -244,18 +258,18 @@ theorem honestTargetVotes_of_byzantineStakeAtMost_direct
   have badBound := stake_mono (w := fun v => balanceAt state v.toNat) badIn
   rw [stake, Finset.sum_union apart, ← stake, ← stake, equivocationEq] at badBound
   have byzantineBound : 100 * stake (fun v => balanceAt state v.toNat)
-      ((Store.activeMembers state participants).filter (· ∈ (x.cfg n).adv)) ≤
+      ((Store.activeMembers state participants).filter (· ∉ UpHonest x first last)) ≤
       config.CONFIRMATION_BYZANTINE_THRESHOLD.toNat *
         stake (fun v => balanceAt state v.toNat) (Store.activeMembers state participants) := by
     have bound := byzantine.2
     simpa using bound
-  have badLe : stake (fun v => balanceAt state v.toNat) (scored.filter (· ∈ (x.cfg n).adv)) ≤
-      adversary.toNat := by
+  have badLe : stake (fun v => balanceAt state v.toNat)
+      (scored.filter (· ∉ UpHonest x first last)) ≤ adversary.toNat := by
     nlinarith
   have splitStake : stake (fun v => balanceAt state v.toNat) honest +
-      stake (fun v => balanceAt state v.toNat) (scored.filter (· ∈ (x.cfg n).adv)) =
+      stake (fun v => balanceAt state v.toNat) (scored.filter (· ∉ UpHonest x first last)) =
       stake (fun v => balanceAt state v.toNat) scored := by
-    have := Finset.sum_filter_add_sum_filter_not scored (· ∉ (x.cfg n).adv)
+    have := Finset.sum_filter_add_sum_filter_not scored (· ∈ UpHonest x first last)
       (fun v => balanceAt state v.toNat)
     simpa [stake, honest] using this
   have outsideActive : ∀ v ∈ outside,

@@ -877,12 +877,12 @@ private theorem mem_window_of_target_or_stale_direct
 
 The count is read in the store of a validator known at a step, at its own clock's reading there.
 
-Each voter is not corrupted at that step. -/
+Each voter is up and honest throughout the window of the count. -/
 theorem quorum_of_count_direct
     {x : Framework.RealStsMulticastMultisetLog.Exec
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor)}
-    {u : ValidatorIndex} {n margin : ℕ}
-    {head : Root} (count : HonestTargetVotes x margin u n head)
+    {u : ValidatorIndex} {n margin windowFirst windowLast : ℕ}
+    {head : Root} (count : HonestTargetVotes x windowFirst windowLast margin u n head)
     {lu : Framework.RealStsMulticastMultisetLog.Local _ _ _}
     (callerKnown : (x.cfg n).nodes u = some lu) {tu : ℕ}
     (callerClock : (x.cfg n).clock u = some tu)
@@ -898,7 +898,7 @@ theorem quorum_of_count_direct
       subChecked slot 1 = .ok last ∧
       lu.st.state.getCommitteesBetweenSlots head first last = .ok participants ∧
       lu.st.state.getCheckpointBlock head target.epoch = .ok target.root ∧
-      (∀ v ∈ voters, v ∉ (x.cfg n).adv ∧
+      (∀ v ∈ voters, v ∈ UpHonest x windowFirst windowLast ∧
         v ∈ (getActiveValidatorIndices state (getCurrentEpoch state)).toFinset ∧
         (SignsTarget x v target (x.stamp n) ∨ v ∉ participants)) ∧
       3 * support.toNat + margin ≤ 3 * stake (fun v => balanceAt state v.toNat) voters := by
@@ -940,8 +940,8 @@ In the numerical branch, three times the voters' stake exceeds total balance plu
 theorem quorum_of_no_conflicting_checkpoint_direct
     {x : Framework.RealStsMulticastMultisetLog.Exec
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor)}
-    {u : ValidatorIndex} {n margin : ℕ}
-    {head : Root} (count : HonestTargetVotes x margin u n head)
+    {u : ValidatorIndex} {n margin windowFirst windowLast : ℕ}
+    {head : Root} (count : HonestTargetVotes x windowFirst windowLast margin u n head)
     {lu : Framework.RealStsMulticastMultisetLog.Local _ _ _}
     (callerKnown : (x.cfg n).nodes u = some lu) {tu : ℕ}
     (callerClock : (x.cfg n).clock u = some tu)
@@ -957,7 +957,7 @@ theorem quorum_of_no_conflicting_checkpoint_direct
         subChecked slot 1 = .ok last ∧
         lu.st.state.getCommitteesBetweenSlots head first last = .ok participants ∧
         lu.st.state.getCheckpointBlock head target.epoch = .ok target.root ∧
-        (∀ v ∈ voters, v ∉ (x.cfg n).adv ∧
+        (∀ v ∈ voters, v ∈ UpHonest x windowFirst windowLast ∧
           v ∈ (getActiveValidatorIndices state (getCurrentEpoch state)).toFinset ∧
           (SignsTarget x v target (x.stamp n) ∨ v ∉ participants)) ∧
         total.toNat + margin < 3 * stake (fun v => balanceAt state v.toNat) voters := by
@@ -986,8 +986,8 @@ Three times the voters' stake is at least twice the total active balance plus `m
 theorem quorum_of_current_target_direct
     {x : Framework.RealStsMulticastMultisetLog.Exec
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor)}
-    {u : ValidatorIndex} {n margin : ℕ}
-    {head : Root} (count : HonestTargetVotes x margin u n head)
+    {u : ValidatorIndex} {n margin windowFirst windowLast : ℕ}
+    {head : Root} (count : HonestTargetVotes x windowFirst windowLast margin u n head)
     {lu : Framework.RealStsMulticastMultisetLog.Local _ _ _}
     (callerKnown : (x.cfg n).nodes u = some lu) {tu : ℕ}
     (callerClock : (x.cfg n).clock u = some tu)
@@ -1002,7 +1002,7 @@ theorem quorum_of_current_target_direct
       subChecked slot 1 = .ok last ∧
       lu.st.state.getCommitteesBetweenSlots head first last = .ok participants ∧
       lu.st.state.getCheckpointBlock head target.epoch = .ok target.root ∧
-      (∀ v ∈ voters, v ∉ (x.cfg n).adv ∧
+      (∀ v ∈ voters, v ∈ UpHonest x windowFirst windowLast ∧
         v ∈ (getActiveValidatorIndices state (getCurrentEpoch state)).toFinset ∧
         (SignsTarget x v target (x.stamp n) ∨ v ∉ participants)) ∧
       2 * total.toNat + margin ≤ 3 * stake (fun v => balanceAt state v.toNat) voters := by

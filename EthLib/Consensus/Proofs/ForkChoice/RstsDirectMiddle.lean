@@ -15,7 +15,7 @@ Where only the wire is read at a step, its time is the real time of that step.
 
 A validator whose state is read at a step is honest there when its state is known there.
 
-A counted validator, or a signer on the wire, is honest at a step when not corrupted there.
+A counted validator or a signer is honest at a step when not corrupted, or up throughout a window.
 -/
 
 @[expose] public section
@@ -29,6 +29,70 @@ variable {preset : Preset} {fork : Fork}
 variable {config : Config} {checks : SignatureChecks} {sources : BlockSources preset fork}
   {anchorState : BeaconState preset fork} {anchorBlock : BeaconBlock preset fork}
   {assignment : Assignment preset} {genesisTimeMs : UInt64} {anchor : Store preset fork}
+
+/-! ## Validators up and honest throughout a window -/
+
+/-- The validators up and honest throughout a window of real time, from `first` to `last`.
+
+Each is known, not crashed and not corrupted in every configuration in force in the window.
+
+The two ends are clock readings in milliseconds, taken as real times. -/
+def UpHonest
+    (x : Framework.RealStsMulticastMultisetLog.Exec
+      (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
+    (first last : ℕ) : Set ValidatorIndex :=
+  {v | Framework.RealStsMulticastMultisetLog.UpAndHonestThroughout x.toObservedRun
+    (first : ℝ) (last : ℝ) v}
+
+/-- A validator up and honest throughout a window is not corrupted at a step that the window meets.
+
+The step is taken at the window's start or later, and entered by its end. -/
+theorem UpHonest.not_adv_of_le
+    {x : Framework.RealStsMulticastMultisetLog.Exec
+      (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor)}
+    {first last k : ℕ} {v : ValidatorIndex} (mem : v ∈ UpHonest x first last)
+    (started : (first : ℝ) ≤ x.stamp (k + 1)) (ended : x.stamp k ≤ last) :
+    v ∉ (x.cfg k).adv :=
+  (mem k started ended).2.2
+
+/-- A validator up and honest throughout a window is not corrupted at a step entered by its end.
+
+The window's start is at most its end; corruption is never undone. -/
+theorem UpHonest.not_adv
+    {x : Framework.RealStsMulticastMultisetLog.Exec
+      (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor)}
+    {first last k : ℕ} {v : ValidatorIndex} (mem : v ∈ UpHonest x first last)
+    (ordered : first ≤ last) (ended : x.stamp k ≤ last) : v ∉ (x.cfg k).adv := by
+  by_cases started : (first : ℝ) ≤ x.stamp (k + 1)
+  · exact UpHonest.not_adv_of_le mem started ended
+  have exists_step : ∃ i, (first : ℝ) ≤ x.stamp (i + 1) := by
+    obtain ⟨i, hi⟩ := x.progress first
+    exact ⟨i, hi.trans (x.mono i)⟩
+  classical
+  obtain ⟨hi, hmin⟩ := (Nat.find_eq_iff exists_step).mp rfl
+  set i := Nat.find exists_step
+  have later : k < i := by
+    by_contra low
+    exact started (hi.trans (x.stamp_mono (Nat.succ_le_succ (Nat.le_of_not_lt low))))
+  have before : x.stamp i < first := by
+    obtain ⟨j, hj⟩ : ∃ j, i = j + 1 := ⟨i - 1, by omega⟩
+    rw [hj]
+    exact lt_of_not_ge (hmin j (by omega))
+  have cast : (first : ℝ) ≤ last := by exact_mod_cast ordered
+  have honest := UpHonest.not_adv_of_le mem hi (by linarith)
+  exact fun bad =>
+    honest (Framework.RealStsMulticastMultisetLog.Execution.adv_mono x later.le bad)
+
+/-- A window that starts no earlier and ends no later keeps every validator up and honest. -/
+theorem UpHonest.mono
+    {x : Framework.RealStsMulticastMultisetLog.Exec
+      (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor)}
+    {first last first' last' : ℕ} {v : ValidatorIndex} (mem : v ∈ UpHonest x first last)
+    (start : first ≤ first') (finish : last' ≤ last) : v ∈ UpHonest x first' last' := by
+  intro i low high
+  have startCast : (first : ℝ) ≤ first' := by exact_mod_cast start
+  have finishCast : (last' : ℝ) ≤ last := by exact_mod_cast finish
+  exact mem i (startCast.trans low) (high.trans finishCast)
 
 /-! ## Votes on the wire -/
 
@@ -44,7 +108,7 @@ def SignsTarget
 
 /-- The assumed honest count for a head, read in a validator's store at a step.
 
-Each counted validator is active and not corrupted at the step, measured in the pulled-up state.
+Each counted validator is active in the pulled-up state, up and honest from `first` to `last`.
 
 It signs the target by the real time of that step, or lies outside the past committees.
 
@@ -52,7 +116,7 @@ Three times their stake covers three times the computed support plus `margin`. -
 def HonestTargetVotes
     (x : Framework.RealStsMulticastMultisetLog.Exec
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
-    (margin : ℕ) (u : ValidatorIndex) (n : ℕ) (head : Root) : Prop :=
+    (first last : ℕ) (margin : ℕ) (u : ValidatorIndex) (n : ℕ) (head : Root) : Prop :=
   ∀ l t, (x.cfg n).nodes u = some l → (x.cfg n).clock u = some t →
   ∀ state support target slot epochStart lastSlot participants,
     l.st.state.getPulledUpHeadState config head = .ok state →
@@ -63,7 +127,7 @@ def HonestTargetVotes
     subChecked slot 1 = .ok lastSlot →
     l.st.state.getCommitteesBetweenSlots head epochStart lastSlot = .ok participants →
     ∃ voters : Finset ValidatorIndex,
-      (∀ v ∈ voters, v ∉ (x.cfg n).adv ∧
+      (∀ v ∈ voters, v ∈ UpHonest x first last ∧
         v ∈ (getActiveValidatorIndices state (getCurrentEpoch state)).toFinset ∧
         (SignsTarget x v target (x.stamp n) ∨ v ∉ participants)) ∧
       3 * support.toNat + margin ≤ 3 * stake (fun v => balanceAt state v.toNat) voters

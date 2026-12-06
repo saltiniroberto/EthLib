@@ -43,9 +43,9 @@ The caller's store is read at the call's step, where it is known. -/
 private theorem targetVotes_of_reserved_direct
     {x : Framework.RealStsMulticastMultisetLog.Exec
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor)}
-    {u : ValidatorIndex} {n margin : ℕ} {head : Root}
+    {u : ValidatorIndex} {n margin first last : ℕ} {head : Root}
     {l : Framework.RealStsMulticastMultisetLog.Local _ _ _} (known : (x.cfg n).nodes u = some l)
-    (reserved : ReservedTargetVotes x margin u n head)
+    (reserved : ReservedTargetVotes x first last margin u n head)
     {pulled anc fin : BeaconState preset fork} {target : Checkpoint}
     (pulledOk : l.st.state.getPulledUpHeadState config head = .ok pulled)
     (targetOk : l.st.state.getCurrentTarget config head = .ok target)
@@ -53,7 +53,7 @@ private theorem targetVotes_of_reserved_direct
     (finRead : getCurrentEpoch anchorState < anc.finalizedCheckpoint.epoch →
       l.st.state.blockStates[anc.finalizedCheckpoint.root]? = some fin)
     (finAnchor : anc.finalizedCheckpoint.epoch ≤ getCurrentEpoch anchorState → fin = anchorState) :
-    HonestTargetVotes x (margin + pinReserve config pulled anc fin) u n head := by
+    HonestTargetVotes x first last (margin + pinReserve config pulled anc fin) u n head := by
   intro l' t known' clock state support target' slot epochStart lastSlot participants stateOk
     supportOk targetOk' slotOk startOk lastOk participantsOk
   rw [known, Option.some.injEq] at known'
@@ -75,14 +75,14 @@ The caller's store is read at the call's step, where it is known. -/
 private theorem pinned_count_direct
     {x : Framework.RealStsMulticastMultisetLog.Exec
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor)}
-    {u : ValidatorIndex} {n margin : ℕ} {head : Root}
+    {u : ValidatorIndex} {n margin first last : ℕ} {head : Root}
     {l : Framework.RealStsMulticastMultisetLog.Local _ _ _} (known : (x.cfg n).nodes u = some l)
     (reachable : Store.Reachable config anchorState anchorBlock l.st.state)
     (sound : Invariant anchorState) (anchorSlot : anchorBlock.slot = anchorState.slot)
     (params : DirectSafety.Parameters preset)
     (nonzero : HeldStateRootsNonzero l.st.state)
-    (reserved : ReservedTargetVotes x margin u n head) :
-    ∃ M, HonestTargetVotes x M u n head ∧
+    (reserved : ReservedTargetVotes x first last margin u n head) :
+    ∃ M, HonestTargetVotes x first last M u n head ∧
       ∀ {pulled anc fin : BeaconState preset fork} {target : Checkpoint},
         l.st.state.getPulledUpHeadState config head = .ok pulled →
         l.st.state.getCurrentTarget config head = .ok target →
