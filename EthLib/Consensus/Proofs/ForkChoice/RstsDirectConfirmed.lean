@@ -126,11 +126,16 @@ private theorem time_le_following_direct
 
 /-! ## The honest supporters of a confirmed block -/
 
+open Classical in
 /-- Lemmas 4 and 3 of the paper for a block that the store of an honest validator confirms.
 
-The store is read at a step where it is known, and honest stake is stake not corrupted there.
+The store is read at a step where it is known, a tick of its validator, read at its clock.
+
+Honest stake is that of the validators up and honest throughout a window that reaches the step.
 
 The anchor store lists no equivocator, no crash cuts a reaction, and slots last a positive time.
+
+One clock is shared by all.
 
 Signatures of honest validators are not forged on the run. -/
 theorem lt_two_mul_honest_supportersOf_of_isOneConfirmed_direct
@@ -138,9 +143,14 @@ theorem lt_two_mul_honest_supportersOf_of_isOneConfirmed_direct
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
     (unforgeable : UnforgeableOnRun x)
     (noCut : Framework.RealStsMulticastMultisetLog.NoCrashDuring x.toObservedRun)
+    (hclock : Framework.RealStsMulticastMultisetLog.ClockAtTime x.toObservedRun)
+    (hacts : Framework.RealStsMulticastMultisetLog.ActsWithinSkew 0 x.toObservedRun)
     (slots : 0 < config.SLOT_DURATION_MS) (start : ∀ v, v ∉ anchor.equivocatingIndices) (n : ℕ)
-    {u : ValidatorIndex} {l : Framework.RealStsMulticastMultisetLog.Local _ _ _}
-    (receiver : (x.cfg n).nodes u = some l) {optimistic : ℕ → OptimisticStore preset fork}
+    {u : ValidatorIndex} (callTick : x.lbl n = .tick u)
+    {l : Framework.RealStsMulticastMultisetLog.Local _ _ _}
+    (receiver : (x.cfg n).nodes u = some l) {tu : ℕ} (callerClock : (x.cfg n).clock u = some tu)
+    {first last : ℕ} (ordered : first ≤ last) (callerWithin : tu ≤ last)
+    {optimistic : ℕ → OptimisticStore preset fork}
     {head root : Root} {balanceSource : BeaconState preset fork}
     {currentSlot firstSlot lastSlot startSlot : Slot} {block parentBlock : BeaconBlock preset fork}
     {participants : Std.TreeSet ValidatorIndex}
@@ -169,20 +179,26 @@ theorem lt_two_mul_honest_supportersOf_of_isOneConfirmed_direct
     (aligned : EffectiveBalancesAligned balanceSource)
     (increment : preset.EFFECTIVE_BALANCE_INCREMENT.toNat % 100 = 0)
     (byzantine : ByzantineStakeAtMost (fun v => balanceAt balanceSource v.toNat)
-      (Store.activeMembers balanceSource participants) {v | v ∉ (x.cfg n).adv}
+      (Store.activeMembers balanceSource participants) (UpHonest x first last)
       config.CONFIRMATION_BYZANTINE_THRESHOLD.toNat 100) :
     maximumSupport.toNat + proposerScore.toNat <
       discount.toNat + 2 * stake (fun v => balanceAt balanceSource v.toNat)
-        {v ∈ l.st.state.supportersOf balanceSource ⟨root, .pending⟩ | v ∉ (x.cfg n).adv} :=
-  Store.lt_two_mul_honest_supportersOf_of_isOneConfirmed (J := {v | v ∉ (x.cfg n).adv})
+        {v ∈ l.st.state.supportersOf balanceSource ⟨root, .pending⟩ |
+          v ∈ UpHonest x first last} := by
+  -- The call is a tick of the caller, taken at the real time of its reading, within the window.
+  have callTime : x.stamp n ≤ last :=
+    (tick_at_real_time x hclock hacts callerClock callTick).2.trans (by exact_mod_cast callerWithin)
+  exact Store.lt_two_mul_honest_supportersOf_of_isOneConfirmed (J := UpHonest x first last)
     within slotOk blockOk parentOk boostOk firstOk lastOk maximumOk discountOk adversaryOk rangeOk
     participantsOk confirmed supportersIn aligned increment
     -- The store-level form of Lemmas 4 and 3 assumes that no known equivocator is honest.
     --
     -- On a run, each equivocator that the store lists is corrupted at its step.
+    --
+    -- So it is outside the window's honest set.
     (fun v listed honest =>
-      honest (equivocatingIndices_honest_direct x unforgeable noCut slots start n receiver v
-        listed))
+      UpHonest.not_adv honest ordered callTime
+        (equivocatingIndices_honest_direct x unforgeable noCut slots start n receiver v listed))
     byzantine
 
 /-! ## The coverage of the anchor and of a walk -/
