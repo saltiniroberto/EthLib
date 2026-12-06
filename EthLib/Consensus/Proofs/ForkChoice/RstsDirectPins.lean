@@ -66,7 +66,7 @@ def JustifiedPinned
     --
     -- It is active in the pulled-up head state.
     ∀ epochStart begin, computeStartSlotAtEpoch preset epoch = .ok epochStart →
-    computeTimeAtSlotMs config genesisTimeMs epochStart = .ok begin →
+    computeTimeAtSlotMs config genesisTimeMs epochStart = .ok begin → begin.toNat ≤ last →
     (∀ v ∈ voters, v ∈ UpHonest x begin.toNat last ∧ v ∈ activeVoters state) →
     -- In the pulled-up head state, `total + (margin + pinReserve) < 3 * stake` holds for the set.
     --
@@ -83,8 +83,8 @@ def JustifiedPinned
       lw.st.state.justifiedCheckpoint.epoch = epoch → anchorEpoch < epoch →
       -- If that epoch is after the anchor's, a member of the set signed the checkpoint.
       --
-      -- It signed before the store's slot, in a message on the wire by the tick.
-      (∃ v ∈ voters, ∃ i, x.stamp i ≤ x.stamp k ∧ ∃ m ∈ sentOf (x.cfg i),
+      -- It signed before the store's slot, in a message on the wire right after the tick.
+      (∃ v ∈ voters, ∃ i, x.stamp i ≤ x.stamp (k + 1) ∧ ∃ m ∈ sentOf (x.cfg i),
         ∃ data, (v, data) ∈ statements config checks anchorState anchorBlock m ∧
           data.target = lw.st.state.justifiedCheckpoint ∧ data.slot < slot) ∨
         -- The reserve reads the call's blocks, so two honest stores may collide instead.

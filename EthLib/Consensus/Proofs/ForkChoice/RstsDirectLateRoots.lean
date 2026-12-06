@@ -105,8 +105,8 @@ private theorem late_justified_not_in_call_epoch_direct
   have receiverClock₀ : (x.cfg k).clock w = some tw :=
     ((x.step_at k).clock_eq (by rw [receiverTick]; intro _; simp)
       (by rw [receiverTick]; simp)).symm.trans receiverClock
-  have receiverStamp : x.stamp k ≤ tw :=
-    (tick_at_real_time x hclock hacts receiverClock₀ receiverTick).2
+  have receiverStamp : x.stamp (k + 1) = tw :=
+    (tick_at_real_time x hclock hacts receiverClock₀ receiverTick).1
   have slotEpochNat (slot : Slot) :
       (computeEpochAtSlot preset slot).toNat = slot.toNat / preset.SLOTS_PER_EPOCH.toNat := by
     simp only [computeEpochAtSlot, UInt64.toNat_div]
@@ -278,7 +278,7 @@ private theorem late_justified_not_in_call_epoch_direct
   obtain ⟨v, voter, i, iBefore, m, sent, data, member, dataTarget, dataBefore⟩ :=
     (pinned u n lu tu head.root state total _ voters callerKnown callerClock callerBound
       ⟨head, headOk, rfl⟩ stateOk totalOk callEpochOk target' anc fin targetOk' ancStored finRead
-      finAnchor boundary epochBegin boundaryOk epochBeginOk
+      finAnchor boundary epochBegin boundaryOk epochBeginOk ordered
       (fun v hv => ⟨(members v hv).1, (members v hv).2.1⟩) large w k lw tw current receiverTick
       receiverKnown receiverClock (Nat.zero_le _) receiverBound ready currentOk cpEpoch
       (cpEpoch ▸ afterAnchor)).resolve_right (not_honestCollision_of_agree_direct agree)
@@ -287,7 +287,7 @@ private theorem late_justified_not_in_call_epoch_direct
   --
   -- So it is honest at the wire step, which is no later than the receiver's tick.
   have honest : v ∉ (x.cfg i).adv := UpHonest.not_adv upHonest ordered (by
-    have : x.stamp i ≤ (tw : ℝ) := iBefore.trans receiverStamp
+    have : x.stamp i ≤ (tw : ℝ) := iBefore.trans receiverStamp.le
     have cast : (tw : ℝ) ≤ time := by exact_mod_cast receiverBound
     linarith)
   have honestCall : v ∉ (x.cfg n).adv := UpHonest.not_adv upHonest ordered (by
