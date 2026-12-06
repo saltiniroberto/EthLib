@@ -170,6 +170,7 @@ public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectHistorical
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectHistoricalReads
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectMiddle
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectObligations
+public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectPins
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectQuorum
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectReads
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectSigned

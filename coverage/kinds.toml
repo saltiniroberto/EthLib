@@ -75,6 +75,8 @@ refinement = [
   "EthLib.Consensus.Proofs.ForkChoice.RstsDirectBlockDelivery",
   "EthLib.Consensus.Proofs.ForkChoice.RstsDirectVoteDelivery",
   "EthLib.Consensus.Proofs.ForkChoice.RstsDirectHistoricalReads",
+  # The pins, inclusions and call steps of the fast confirmation rule, and their uses, on rsts runs.
+  "EthLib.Consensus.Proofs.ForkChoice.RstsDirectPins",
   # The justification and finality of the state transition against Casper FFG and the stake.
   "EthLib.Consensus.Proofs.Transition.FfgFinality",
   "EthLib.Consensus.Proofs.Transition.FfgFinalityChain",
