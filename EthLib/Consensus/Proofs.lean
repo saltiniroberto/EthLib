@@ -164,6 +164,7 @@ public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectConsistency
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectDuties
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectHistorical
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectMiddle
+public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectObligations
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectQuorum
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectSigned
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectStore
