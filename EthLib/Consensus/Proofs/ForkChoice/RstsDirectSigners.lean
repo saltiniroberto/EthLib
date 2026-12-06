@@ -661,7 +661,12 @@ theorem justifiedHonestlySigned_direct
 
 /-! ## Honest supporters of a confirmed block -/
 
+open Classical in
 /-- A caller margin with the window reserve has an honest supporter of the root.
+
+The reserve's honest set is the validators up and honest throughout a window that reaches the call.
+
+The call is a tick of the caller, and one clock is shared by all.
 
 That supporter is not corrupted at the caller's step, and its vote is on the wire there.
 
@@ -671,6 +676,8 @@ theorem honest_vote_of_caller_margin_direct
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
     (unforgeable : UnforgeableOnRun x)
     (noCut : Framework.RealStsMulticastMultisetLog.NoCrashDuring x.toObservedRun)
+    (hclock : Framework.RealStsMulticastMultisetLog.ClockAtTime x.toObservedRun)
+    (hacts : Framework.RealStsMulticastMultisetLog.ActsWithinSkew 0 x.toObservedRun)
     (slots : 0 < config.SLOT_DURATION_MS)
     (minLookahead : 1 ≤ preset.MIN_SEED_LOOKAHEAD.toNat)
     (maxLookahead : 1 ≤ preset.MAX_SEED_LOOKAHEAD.toNat)
@@ -678,7 +685,8 @@ theorem honest_vote_of_caller_margin_direct
     {time : ℕ}
     (anchored : getForkchoiceStore config anchorState anchorBlock = .ok anchor)
     (anchorSlot : anchorBlock.slot = anchorState.slot)
-    {u : ValidatorIndex} {n : ℕ} {lu : Framework.RealStsMulticastMultisetLog.Local _ _ _}
+    {u : ValidatorIndex} {n : ℕ} (callTick : x.lbl n = .tick u)
+    {lu : Framework.RealStsMulticastMultisetLog.Local _ _ _}
     (callerKnown : (x.cfg n).nodes u = some lu) {tu : ℕ}
     (callerClock : (x.cfg n).clock u = some tu)
     {head root : Root} {source : BeaconState preset fork}
@@ -699,10 +707,10 @@ theorem honest_vote_of_caller_margin_direct
     (adversaryOk : lu.st.state.getAdversarialWeight config head source root = .ok adversary)
     (margin : maximum.toNat + boost.toNat + 2 * adversary.toNat + shift <
       discount.toNat + 2 * support.toNat)
-    (callerTime : tu ≤ time)
+    (callerTime : tu ≤ time) {windowFirst : ℕ} (ordered : windowFirst ≤ time)
     {finish : Slot}
-    (reserve : SourceWindowReserve (J := {v | v ∉ (x.cfg n).adv}) (config := config) lu.st.state
-      head source first finish)
+    (reserve : SourceWindowReserve (J := UpHonest x windowFirst time) (config := config)
+      lu.st.state head source first finish)
     {r : ValidatorIndex} {j : ℕ} {lr : Framework.RealStsMulticastMultisetLog.Local _ _ _}
     (referenceKnown : (x.cfg j).nodes r = some lr) {tr : ℕ}
     (referenceClock : (x.cfg j).clock r = some tr) (referenceTime : time ≤ tr)
@@ -746,7 +754,7 @@ theorem honest_vote_of_caller_margin_direct
   rw [historicalEq] at historicalParent
   have nearParent : (computeEpochAtSlot preset slot).toNat ≤
       (computeEpochAtSlot preset parent.slot).toNat + 1 := by omega
-  obtain ⟨startSlot, advParticipants, I, firstLe, ordered, advOk, supportEq, supIn, equivIn,
+  obtain ⟨startSlot, advParticipants, I, firstLe, slotsOrdered, advOk, supportEq, supIn, equivIn,
     equivAre, apart, cover⟩ := caller_margin_sets (UInt64.le_of_eq anchorSlot) reached
       (absent u n lu tu callerKnown callerClock callerTime) minLookahead maxLookahead ring slotOk
       blockOk parentOk firstOk lastOk headDescends nearParent registry aligned increment
@@ -760,20 +768,24 @@ theorem honest_vote_of_caller_margin_direct
   have reserveAdv : stake (fun v => balanceAt source v.toNat)
       (Store.activeMembers source advParticipants) = 0 ∨
       100 * stake (fun v => balanceAt source v.toNat)
-        {v ∈ Store.activeMembers source advParticipants | v ∉ {v | v ∉ (x.cfg n).adv}} ≤
+        {v ∈ Store.activeMembers source advParticipants | v ∉ UpHonest x windowFirst time} ≤
       config.CONFIRMATION_BYZANTINE_THRESHOLD.toNat *
         stake (fun v => balanceAt source v.toNat) (Store.activeMembers source advParticipants) := by
-    rcases ordered with ordered | empty
-    · have bound := reserve startSlot last advParticipants firstLe ordered lastLe advOk
+    rcases slotsOrdered with slotsOrdered | empty
+    · have bound := reserve startSlot last advParticipants firstLe slotsOrdered lastLe advOk
       exact .inr (by omega)
     · left
       rw [empty]
       rfl
-  -- Each known equivocator is corrupted at the caller's step.
-  have dishonest : ∀ v ∈ I, v ∉ {v | v ∉ (x.cfg n).adv} := fun v member honest =>
-    honest (equivocatingIndices_honest_direct x unforgeable noCut slots (fun v member => by
-      rw [Store.getForkchoiceStore_equivocatingIndices anchored] at member
-      simp at member) n callerKnown v (equivAre v member))
+  -- The call is a tick of the caller, taken at the real time of its reading, within the window.
+  have callTime : x.stamp n ≤ time :=
+    (tick_at_real_time x hclock hacts callerClock callTick).2.trans (by exact_mod_cast callerTime)
+  -- Each known equivocator is corrupted at the caller's step, so outside the window's honest set.
+  have dishonest : ∀ v ∈ I, v ∉ UpHonest x windowFirst time := fun v member honest =>
+    UpHonest.not_adv honest ordered callTime
+      (equivocatingIndices_honest_direct x unforgeable noCut slots (fun v member => by
+        rw [Store.getForkchoiceStore_equivocatingIndices anchored] at member
+        simp at member) n callerKnown v (equivAre v member))
   -- The discount is at most the window's weight, as the root is not a future block.
   obtain ⟨current, currentOk, blocksLe, -⟩ := reached.forwardReachable.slots_le_current slots
     (UInt64.le_of_eq anchorSlot)
@@ -786,16 +798,16 @@ theorem honest_vote_of_caller_margin_direct
   --
   -- So the adversary pays for every supporter, against the margin.
   have supporter : ∃ v ∈ lu.st.state.supportersOf source ⟨root, .pending⟩,
-      v ∈ {v | v ∉ (x.cfg n).adv} := by
+      v ∈ UpHonest x windowFirst time := by
     by_contra none
     have noHonest : {v ∈ lu.st.state.supportersOf source ⟨root, .pending⟩ |
-        v ∉ {v | v ∉ (x.cfg n).adv}} = lu.st.state.supportersOf source ⟨root, .pending⟩ :=
+        v ∉ UpHonest x windowFirst time} = lu.st.state.supportersOf source ⟨root, .pending⟩ :=
       Finset.filter_true_of_mem fun v member honest => none ⟨v, member, honest⟩
     have byzantine := ForkChoice.byzantine_support_add_le (w := fun v => balanceAt source v.toNat)
-      (J := {v | v ∉ (x.cfg n).adv}) supIn equivIn apart dishonest
+      (J := UpHonest x windowFirst time) supIn equivIn apart dishonest
     rw [noHonest, ← supportEq] at byzantine
     have byzLe : stake (fun v => balanceAt source v.toNat)
-        {v ∈ Store.activeMembers source advParticipants | v ∉ {v | v ∉ (x.cfg n).adv}} ≤
+        {v ∈ Store.activeMembers source advParticipants | v ∉ UpHonest x windowFirst time} ≤
         stake (fun v => balanceAt source v.toNat) (Store.activeMembers source advParticipants) :=
       stake_mono (Finset.filter_subset _ _)
     generalize config.CONFIRMATION_BYZANTINE_THRESHOLD.toNat *
@@ -813,8 +825,8 @@ theorem honest_vote_of_caller_margin_direct
   subst readOk
   rw [Store.isAncestor_getSupportedNode supportedOk] at descends
   subst same
-  exact ⟨v, n, honest, le_rfl, sent, view_subset_sentOf x callerKnown seen, attestation.data,
-    signed, past, descends⟩
+  exact ⟨v, n, UpHonest.not_adv honest ordered callTime, le_rfl, sent,
+    view_subset_sentOf x callerKnown seen, attestation.data, signed, past, descends⟩
 
 /-- A counted voter whose latest vote a receiver holds supports the root, or stores collide.
 

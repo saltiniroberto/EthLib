@@ -12,6 +12,7 @@ public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectHistorical
 import all EthLib.Consensus.Proofs.ForkChoice.RstsDirectRootSources
 import all EthLib.Consensus.Proofs.ForkChoice.RstsDirectWindows
 import all EthLib.Consensus.Proofs.ForkChoice.FastConfirmation.HistoricalCoverage
+import all EthLib.Consensus.Proofs.ForkChoice.FastConfirmation.SourceWindowMargin
 
 /-!
 # Proofs: the caller's rollover reads and the viability of a confirmed root, on rsts runs
@@ -781,9 +782,12 @@ private theorem viableAt_or_alternative_of_checked_call_direct
     (marginLt : maximum.toNat + boost.toNat + 2 * adversary.toNat + shift <
       discount.toNat + 2 * support.toNat)
     (callerTime : tu ≤ time)
+    -- The reserve's honest set is the validators up and honest from the window's first slot on.
+    {firstTime : UInt64}
+    (firstTimeOk : computeTimeAtSlotMs config genesisTimeMs first = .ok firstTime)
     {finish : Slot}
-    (reserve : SourceWindowReserve (J := {v | v ∉ (x.cfg n).adv}) (config := config) lu.st.state
-      head.root source first finish)
+    (reserve : SourceWindowReserve (J := UpHonest x firstTime.toNat time) (config := config)
+      lu.st.state head.root source first finish)
     {r : ValidatorIndex} {j : ℕ} {lr : Local _ _ _}
     (referenceKnown : (x.cfg j).nodes r = some lr) {tr : ℕ}
     (referenceClock : (x.cfg j).clock r = some tr) (referenceTime : time ≤ tr)
@@ -934,15 +938,29 @@ private theorem viableAt_or_alternative_of_checked_call_direct
     (Nat.le_of_lt (UInt64.lt_iff_toNat_lt.mp startLt))
   have recency : (computeEpochAtSlot preset slot).toNat ≤
       rootState.currentJustifiedCheckpoint.epoch.toNat + 2 := by omega
+  -- The caller's window is nonempty, so its first slot starts by the call.
+  have windowOrdered : firstTime.toNat ≤ time := by
+    have nonempty := UInt64.le_iff_toNat_le.mp (first_le_last_of_margin
+      (UInt64.le_of_eq anchorSlot) (forwardReachableWith_direct x
+        (fun _ => Store.ForwardReachableWith.anchor anchored) n u lu callerKnown).1
+      (absent u n lu tu callerKnown callerClock callerTime) slotOk blockOk parentOk firstOk lastOk
+      supportOk discountOk marginLt)
+    have lastNat := (subChecked_ok_iff.mp lastOk).2
+    obtain ⟨firstTime', firstTimeOk', -, firstTimeLe⟩ := exists_timeAtSlotMs_of_le
+      (slot := first) (UInt64.le_iff_toNat_le.mpr (by omega)) beginOk
+    rw [firstTimeOk, Except.ok.injEq] at firstTimeOk'
+    subst firstTime'
+    have := UInt64.le_iff_toNat_le.mp firstTimeLe
+    omega
   -- The root is held from the call on, from the honest vote behind the margin.
   --
   -- The vote's wire step is at most the call's step, the step the holding reads.
-  have vote := honest_vote_of_caller_margin_direct x unforgeable noCut slots minLookahead
-    maxLookahead ring anchored anchorSlot callerKnown callerClock slotOk blockOk parentOk firstOk
-    lastOk maximumOk registry aligned increment supportOk discountOk adversaryOk marginLt
-    callerTime reserve referenceKnown referenceClock referenceTime referenceUpToDate
-    referenceSlotOk finishOk headDescends historicalBelow callerEpochOk historicalEpochOk near
-    absent
+  have vote := honest_vote_of_caller_margin_direct x unforgeable noCut hclock hacts slots
+    minLookahead maxLookahead ring anchored anchorSlot callTick callerKnown callerClock slotOk
+    blockOk parentOk firstOk lastOk maximumOk registry aligned increment supportOk discountOk
+    adversaryOk marginLt callerTime windowOrdered reserve referenceKnown referenceClock
+    referenceTime referenceUpToDate referenceSlotOk finishOk headDescends historicalBelow
+    callerEpochOk historicalEpochOk near absent
   subst timeEq
   rcases rootHeld_of_honest_vote_direct pre pos delivery hclock hacts relays unforgeable noCut
       slots fits admitted prompt anchored sound anchorSlot anchorBoundary bounded roots absent
