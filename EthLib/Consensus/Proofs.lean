@@ -179,6 +179,7 @@ public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectQuorum
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectReads
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectRootDuties
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectRootSources
+public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectRootViable
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectSigned
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectSigners
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectStore
