@@ -169,11 +169,14 @@ public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectDuties
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectDutyVotes
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectHistorical
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectHistoricalReads
+public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectLateRoots
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectMiddle
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectObligations
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectPins
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectQuorum
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectReads
+public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectRootDuties
+public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectRootSources
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectSigned
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectSigners
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectStore
