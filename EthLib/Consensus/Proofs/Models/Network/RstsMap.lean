@@ -2340,4 +2340,85 @@ theorem mem_record_of_deliver (x : Exec (P.toRsts start)) {j : ℕ} {u : ν} {e 
     subst hres
     exact Set.mem_insert _ _
 
+open Framework.RealStsMulticastMultisetLog in
+/-- With a positive delay, an envelope due by the real time of a step was sent before that step.
+
+The deadline counts the delay from the real time of the sending, or from `GST` if that is later. -/
+theorem lt_of_dueBy (x : Exec (P.toRsts start)) {GST Δ : ℕ} (pos : 0 < Δ) {i k : ℕ}
+    {e : Envelope ν μ}
+    (due : DueBy (syncDeadline (GST : ℝ) (fun _ => (Δ : ℝ))) x.toObservedRun i e
+      (x.stamp (k + 1))) : i < k := by
+  by_contra! later
+  have mono : x.stamp (k + 1) ≤ x.stamp (i + 1) := x.stamp_mono (Nat.succ_le_succ later)
+  have dl := due.2
+  unfold syncDeadline at dl
+  have hΔ : (0 : ℝ) < Δ := by exact_mod_cast pos
+  have : x.stamp (i + 1) ≤ max (x.stamp (i + 1)) (GST : ℝ) := le_max_left _ _
+  change max (x.stamp (i + 1)) (GST : ℝ) + Δ ≤ x.stamp (k + 1) at dl
+  linarith
+
+open Framework.RealStsMulticastMultisetLog in
+/-- A delivery before a step puts the message in the receiver's record of its view at that step.
+
+The receiver's state must be known at that step, so it is not corrupted at the delivery. -/
+theorem mem_record_of_deliver_before (x : Exec (P.toRsts start)) {j k : ℕ} {u : ν}
+    {e : Envelope ν μ} (hd : x.lbl j = .deliver u e) (jk : j < k)
+    {l : Local ν μ (RstsState σ μ)} (known : (x.cfg k).nodes u = some l) :
+    e.msg ∈ l.st.view := by
+  have honest : u ∉ (x.cfg j).adv := fun hadv => by
+    have unknown := x.getElem_eq_none_of_mem_adv k u (x.adv_mono (Nat.le_of_lt jk) hadv)
+    change (x.cfg k).nodes u = none at unknown
+    rw [known] at unknown
+    cases unknown
+  have hstep := x.step j
+  rw [hd] at hstep
+  obtain ⟨-, lj, -, hlj, -⟩ := hstep.deliver_up_of_not_mem_adv honest
+  have afterKnown : (x.cfg (j + 1)).nodes u ≠ none :=
+    nodes_ne_none_between x (Nat.le_succ j) jk (by rw [← getElem_config_eq_nodes, hlj]; simp)
+      (by simp [known])
+  obtain ⟨l', hl'⟩ := Option.ne_none_iff_exists'.mp afterKnown
+  exact view_mono_of_nodes x jk hl' known (mem_record_of_deliver x hd honest hl')
+
+open Framework.RealStsMulticastMultisetLog in
+/-- **The delivery of an honest send.**
+
+A validator sends a message to all at its tick, and a validator up since then ticks later.
+
+The real time of the tick is at least the delay after the sending, or after `GST` if later.
+
+Then the message is in the receiver's own record of its view, if its state is known there. -/
+theorem mem_record_of_send (x : Exec (P.toRsts start)) {GST Δ : ℕ} (pos : 0 < Δ)
+    (net : NetworkSynchrony TickStep (syncDeadline (GST : ℝ) (fun _ => (Δ : ℝ)))
+      x.toObservedRun)
+    {n k : ℕ} {v u : ν} {m : μ} (_tick : x.lbl n = .tick v)
+    (onWire : (⟨m, .all⟩ : Addressed ν μ).sign v ∈ (x.cfg (n + 1)).sent - (x.cfg n).sent)
+    (acts : x.lbl k = .tick u) (up : UpBetween x.toObservedRun n k u)
+    (late : max (x.stamp (n + 1)) (GST : ℝ) + Δ ≤ x.stamp (k + 1))
+    {l : Local ν μ (RstsState σ μ)} (known : (x.cfg k).nodes u = some l) :
+    m ∈ l.st.view := by
+  have due : DueBy (syncDeadline (GST : ℝ) (fun _ => (Δ : ℝ))) x.toObservedRun n
+      ((⟨m, .all⟩ : Addressed ν μ).sign v) (x.stamp (k + 1)) := ⟨onWire, late⟩
+  -- The delay is positive, so the sending is before the tick.
+  have before : n < k := lt_of_dueBy x pos due
+  obtain ⟨j, -, jk, delivered, -⟩ :=
+    net k u acts n ((⟨m, .all⟩ : Addressed ν μ).sign v) before trivial up due
+  exact mem_record_of_deliver_before x delivered jk known
+
+open Framework.RealStsMulticastMultisetLog in
+/-- With one shared clock, a bound read on two clocks bounds the real times of the two steps.
+
+The sender is read at its tick, and a clock never reads more than the real time. -/
+theorem deadline_le_of_clocks (x : Exec (P.toRsts start))
+    (hclock : ClockAtTime x.toObservedRun) (hacts : ActsWithinSkew 0 x.toObservedRun)
+    {n k : ℕ} {v u : ν} {tv tu GST Δ : ℕ}
+    (hv : (x.cfg n).clock v = some tv) (tick : x.lbl n = .tick v)
+    (hu : (x.cfg k).clock u = some tu) (late : max tv GST + Δ ≤ tu) :
+    max (x.stamp (n + 1)) (GST : ℝ) + Δ ≤ x.stamp (k + 1) := by
+  rw [(tick_at_real_time x hclock hacts hv tick).1]
+  have hk : (tu : ℝ) ≤ x.stamp k := clock_le_stamp x hclock hu
+  have hk' : x.stamp k ≤ x.stamp (k + 1) := x.stamp_mono (Nat.le_succ k)
+  have cast : ((max tv GST + Δ : ℕ) : ℝ) ≤ tu := by exact_mod_cast late
+  push_cast at cast
+  linarith
+
 end EthLib.Consensus.Models.Network
