@@ -786,17 +786,19 @@ theorem honest_vote_of_caller_margin_direct
 
 /-- A counted voter whose latest vote a receiver holds supports the root, or stores collide.
 
-The receiver is read at its tick, with one shared clock, its own clock at most the last time.
+The receiver is read right after its tick, with one shared clock.
 
-The voter is not corrupted at that step, and signatures of honest validators are not forged. -/
+Its own clock reads at most the last time.
+
+The voter is not corrupted at the tick, and signatures of honest validators are not forged. -/
 theorem mem_supportersOf_of_latest_signed_direct
     (x : Framework.RealStsMulticastMultisetLog.Exec
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
     (unforgeable : UnforgeableOnRun x)
     (anchored : getForkchoiceStore config anchorState anchorBlock = .ok anchor) {last : ℕ}
     {v w : ValidatorIndex} {k : ℕ} {lw : Framework.RealStsMulticastMultisetLog.Local _ _ _}
-    (receiverKnown : (x.cfg k).nodes w = some lw) {tw : ℕ}
-    (receiverClock : (x.cfg k).clock w = some tw)
+    (receiverKnown : (x.cfg (k + 1)).nodes w = some lw) {tw : ℕ}
+    (receiverClock : (x.cfg (k + 1)).clock w = some tw)
     (honest : v ∉ (x.cfg k).adv)
     {message : LatestMessage fork} (latest : lw.st.state.latestMessages[v]? = some message)
     (counted : v ∉ lw.st.state.equivocatingIndices)
@@ -825,11 +827,19 @@ theorem mem_supportersOf_of_latest_signed_direct
   swap
   · exact .inr collision
   left
+  -- The tick keeps the receiver's clock, and corrupts no one.
+  have receiverClock₀ : (x.cfg k).clock w = some tw :=
+    ((x.step_at k).clock_eq (by rw [tick]; intro _; simp) (by rw [tick]; simp)).symm.trans
+      receiverClock
+  have honestAfter : v ∉ (x.cfg (k + 1)).adv := by
+    have kept : (x.cfg (k + 1)).adv = (x.cfg k).adv :=
+      (x.step_at k).adv_eq (by rw [tick]; intro _; simp)
+    rwa [kept]
   obtain ⟨attestation, m, seen, rfl, signed, origin⟩ :=
     exists_signed_origin_of_latestMessages_direct x anchored receiverKnown latest
   obtain ⟨n, earlier, lv, tv, signerKnown, signerClock, duty⟩ :=
     exists_maySign_of_signed_direct x unforgeable (view_subset_sentOf x receiverKnown seen) signed
-      honest
+      honestAfter
   obtain ⟨committee, _, deadline, genesis, current, honestData, _⟩ := duty
   obtain ⟨startTime, due', startOk, dueOk', timeEq⟩ := deadline
   have dueEq := Except.ok.inj (dueOk'.symm.trans dueOk)
@@ -844,12 +854,13 @@ theorem mem_supportersOf_of_latest_signed_direct
   have le : tv ≤ tw := by
     have signerLe := clock_le_stamp x clocks signerClock
     have ordered := x.stamp_mono earlier.le
-    have receiverLe := (tick_at_real_time x clocks acts receiverClock tick).2
+    have receiverLe := (tick_at_real_time x clocks acts receiverClock₀ tick).1.le
     exact_mod_cast signerLe.trans (ordered.trans receiverLe)
   have before : tv < tw := by
     apply lt_of_le_of_ne le
     intro sameTime
-    have genesisEq := genesisTimeMs_eq_of_honest_direct x signerKnown genesis w k lw receiverKnown
+    have genesisEq := genesisTimeMs_eq_of_honest_direct x signerKnown genesis w (k + 1) lw
+      receiverKnown
     have sameClock : lw.st.state.timeMs = lv.st.state.timeMs :=
       UInt64.toNat_inj.mp (upToDate.1.trans (sameTime.symm.trans current.1.symm))
     have slotOk : lw.st.state.getCurrentSlot config = .ok attestation.data.slot := by
@@ -868,11 +879,11 @@ theorem mem_supportersOf_of_latest_signed_direct
     simp only [bind_ok_iff] at supported
     obtain ⟨b, found, _⟩ := supported
     exact ⟨b, Store.block_ok_iff.mp found⟩
-  have oneBlock := agree v w n k lv lw tv tw signerKnown signerClock (le.trans bounded)
+  have oneBlock := agree v w n (k + 1) lv lw tv tw signerKnown signerClock (le.trans bounded)
     receiverKnown receiverClock bounded
   have sameBlock := oneBlock root sourceBlock rootBlock sourceKnown known
   subst sourceBlock
-  have reached := (reachable_direct x (fun _ => Store.Reachable.anchor anchored) k w lw
+  have reached := (reachable_direct x (fun _ => Store.Reachable.anchor anchored) (k + 1) w lw
     receiverKnown).1
   obtain ⟨tip, tipKnown, _⟩ := origin.voted
   have descends := Store.isAncestor_of_same_blocks reached oneBlock sourceKnown aboveAnchor
