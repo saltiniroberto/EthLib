@@ -168,6 +168,7 @@ public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectConsistency
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectDelivery
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectDuties
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectDutyRecord
+public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectDutySupport
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectDutyVotes
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectHistorical
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectHistoricalReads
