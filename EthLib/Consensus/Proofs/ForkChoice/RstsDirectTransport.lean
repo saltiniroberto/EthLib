@@ -265,16 +265,17 @@ private theorem mem_window_of_mem_nodeSupporters_direct
     ⟨head, current, first, finish, epoch, headRead, parentFound, descends, slotRead, epochRead,
       horizon, firstOk, lastOk, window, origin, voteDescends, low, high⟩
 
-open Models.ForkChoice in
+open Models.ForkChoice Classical in
 /-- A finite-window margin makes a block heavier than a sibling, including the boost.
 
 The store is read at a step where its validator's own clock reads within the premise's interval.
 
-The margin counts the parent voters not corrupted at that step. -/
+The margin counts the parent voters of any set. -/
 private theorem sibling_weight_lt_of_window_margin_direct
     {x : Framework.RealStsMulticastMultisetLog.Exec
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor)}
     {since last n : ℕ} {u : ValidatorIndex} {root : Root} {block parent : BeaconBlock preset fork}
+    {J : Set ValidatorIndex}
     (membership : VotersInHeadWindow x block.parentRoot since last)
     {lu : Framework.RealStsMulticastMultisetLog.Local _ _ _}
     (callerKnown : (x.cfg n).nodes u = some lu) {tu : ℕ}
@@ -307,8 +308,7 @@ private theorem sibling_weight_lt_of_window_margin_direct
       score < 2 * weight (Store.voters state).insertNone (boostStake (balanceAt state) score)
         ((Store.view lower nodes).withBoost boosted) (some root) +
       stake (fun v => balanceAt state v.toNat)
-        {v ∈ lu.st.state.parentVotersOf state participants block parent |
-          v ∉ (x.cfg n).adv}) :
+        {v ∈ lu.st.state.parentVotersOf state participants block parent | v ∈ J}) :
     weight (Store.voters state).insertNone (boostStake (balanceAt state) score)
         ((Store.view lower nodes).withBoost boosted) sibling <
       weight (Store.voters state).insertNone (boostStake (balanceAt state) score)
@@ -331,7 +331,7 @@ private theorem sibling_weight_lt_of_window_margin_direct
       have back := toNat_toUInt64_of_lt within below
       exact Store.mem_activeMembers.mpr ⟨member, validator, by simpa only [back] using atIndex,
         active⟩)
-    (N := {v ∈ lu.st.state.parentVotersOf state participants block parent | v ∉ (x.cfg n).adv})
+    (N := {v ∈ lu.st.state.parentVotersOf state participants block parent | v ∈ J})
     (fun v member => by
       obtain ⟨inShort, validator, _⟩ := Store.mem_parentVotersOf.mp
         (Finset.mem_filter.mp member).1

@@ -140,8 +140,8 @@ theorem ancestor_head_of_window_margin_direct
     (x : Framework.RealStsMulticastMultisetLog.Exec
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
     (anchorStore : getForkchoiceStore config anchorState anchorBlock = .ok anchor)
-    (hclock : Framework.RealStsMulticastMultisetLog.ClockAtTime x.toObservedRun)
-    (hacts : Framework.RealStsMulticastMultisetLog.ActsWithinSkew 0 x.toObservedRun)
+    (_hclock : Framework.RealStsMulticastMultisetLog.ClockAtTime x.toObservedRun)
+    (_hacts : Framework.RealStsMulticastMultisetLog.ActsWithinSkew 0 x.toObservedRun)
     {last n call windowFirst : ℕ} {u : ValidatorIndex} {root : Root}
     {block parent : BeaconBlock preset fork}
     {caller : ValidatorIndex} {lc : Framework.RealStsMulticastMultisetLog.Local _ _ _}
@@ -164,7 +164,7 @@ theorem ancestor_head_of_window_margin_direct
     {checkpoint : Checkpoint} {source : BeaconState preset fork} {shift : ℕ}
     -- The drift's window of honest stakes starts at `windowFirst` and ends at `last`.
     (drift : WindowMarginDriftNear x block.parentRoot parent caller call windowFirst last last
-      checkpoint source shift) (windowOrdered : windowFirst ≤ last)
+      checkpoint source shift) (_windowOrdered : windowFirst ≤ last)
     {bound : Epoch}
     (reads : NearJustifiedReadsSource x block.parentRoot parent caller call last checkpoint bound)
     (upToDate : UpToDate config checks sources tu lu.st.view lu.st.state)
@@ -390,22 +390,6 @@ theorem ancestor_head_of_window_margin_direct
   have parentGuard := guarded
     {v ∈ store.parentVotersOf state participants block parent |
       v ∈ UpHonest x windowFirst last}
-  -- The receiver's tick is at the real time of its reading, within the window.
-  --
-  -- So the parent voters up and honest throughout the window are honest right after the tick.
-  have receiverClock₀ : (x.cfg n).clock u = some tu :=
-    ((x.step_at n).clock_eq (by rw [receiverTick]; intro _; simp)
-      (by rw [receiverTick]; simp)).symm.trans receiverClock
-  have tickTime : x.stamp (n + 1) ≤ last := by
-    rw [(tick_at_real_time x hclock hacts receiverClock₀ receiverTick).1]
-    exact_mod_cast time
-  have parentHonest := Models.stake_mono (w := fun v => balanceAt state v.toNat)
-    (S := {v ∈ store.parentVotersOf state participants block parent |
-      v ∈ UpHonest x windowFirst last})
-    (T := {v ∈ store.parentVotersOf state participants block parent | v ∉ (x.cfg (n + 1)).adv})
-    fun v member => by
-      obtain ⟨voter, honest⟩ := Finset.mem_filter.mp member
-      exact Finset.mem_filter.mpr ⟨voter, UpHonest.not_adv honest windowOrdered tickTime⟩
   have modelMargin : Models.stake (fun v => balanceAt state v.toNat)
         (Store.activeMembers state members) + store.boostScore config <
       2 * Models.ForkChoice.weight (Store.voters state).insertNone
@@ -413,9 +397,8 @@ theorem ancestor_head_of_window_margin_direct
         ((Store.view lower nodes).withBoost store.boostedRoot) (some root) +
       Models.stake (fun v => balanceAt state v.toNat)
         {v ∈ store.parentVotersOf state participants block parent |
-          v ∉ (x.cfg (n + 1)).adv} := by
+          v ∈ UpHonest x windowFirst last} := by
     dsimp only [store] at margin boostBound boostedBound supportGuard parentGuard supportBound ⊢
-    dsimp only [store] at parentHonest
     omega
   have ghostEq := Store.getHead_eq_ghost_withBoost lower before stateRead tree headRead
   have ancestry := (Store.filterNodeTree_ancestor (lower := lower) before tree _ viable).1
