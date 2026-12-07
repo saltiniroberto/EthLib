@@ -85,13 +85,19 @@ def HeldBlockStateRootsNonzero
 
 /-- Every up-to-date honest head descends from the root throughout the half-open time interval.
 
-The time of a store is the reading of its validator's own clock at that step. -/
+The time of a store is the reading of its validator's own clock at that step.
+
+Its validator's restarts were long enough before the last tick before that step. -/
 def HonestHeadsCover
     (x : Framework.RealStsMulticastMultisetLog.Exec
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
-    (root : Root) (first last : ℕ) : Prop :=
+    (GST ΔW : ℕ) (root : Root) (first last : ℕ) : Prop :=
   ∀ earlier, first ≤ earlier → earlier < last → ∀ a i l t hd,
     (x.cfg i).nodes a = some l → (x.cfg i).clock a = some t → t = earlier →
+    -- The last tick before the step, which left its store, is long enough after its restarts.
+    (∀ m < i, x.lbl m = .tick a → (∀ j, m < j → j < i → x.lbl j ≠ .tick a) →
+      ∀ lm, (x.cfg (m + 1)).nodes a = some lm → (x.cfg (m + 1)).clock a = some t →
+      lm.st.state = l.st.state → lm.st.view ⊆ l.st.view → RestartsBefore x GST ΔW m a) →
     UpToDate config checks sources t l.st.view l.st.state →
     l.st.state.getHead config = .ok hd →
     l.st.state.isAncestor hd ⟨root, .pending⟩ = .ok true

@@ -8,6 +8,7 @@ public import EthLib.Consensus.Proofs.ForkChoice.FastConfirmation.DutyWindows
 public import EthLib.Consensus.Proofs.ForkChoice.FastConfirmation.HistoricalCoverage
 public import EthLib.Consensus.Proofs.ForkChoice.FastConfirmation.HistoricalSigners
 public import EthLib.Consensus.Proofs.ForkChoice.FastConfirmation.SourceWindowMargin
+import all EthLib.Consensus.Proofs.ForkChoice.RstsDirectMiddle
 import all EthLib.Consensus.Proofs.ForkChoice.FastConfirmation.DutySupport
 import all EthLib.Consensus.Proofs.ForkChoice.FastConfirmation.SourceWindowMargin
 
@@ -361,15 +362,20 @@ theorem signerHead_of_duty_direct
     (anchored : getForkchoiceStore config anchorState anchorBlock = .ok anchor)
     (anchorSlot : anchorBlock.slot = anchorState.slot)
     (anchorBoundary : isStartSlotAtEpoch preset anchorBlock.slot = .ok true)
-    {time first T : ℕ}
+    {ΔW time first T : ℕ}
     (roots : HeldBlockStateRootsNonzero x time)
-    {root : Root} (covers : HonestHeadsCover x root first T)
+    {root : Root} (covers : HonestHeadsCover x 0 ΔW root first T)
     {v w : ValidatorIndex} {k k' : ℕ} {lv lw : Framework.RealStsMulticastMultisetLog.Local _ _ _}
     (signerKnown : (x.cfg k').nodes v = some lv) {tv : ℕ}
     (signerClock : (x.cfg k').clock v = some tv) (receiverKnown : (x.cfg k).nodes w = some lw)
     {data : AttestationData}
     (duty : MaySign config checks sources anchorState anchorBlock assignment genesisTimeMs v
       tv lv.st.view lv.st.state data)
+    -- The signer's last tick before the signing step is long enough after its restarts.
+    (signerRestarts : ∀ m < k', x.lbl m = .tick v → (∀ j, m < j → j < k' → x.lbl j ≠ .tick v) →
+      ∀ lm : Framework.RealStsMulticastMultisetLog.Local _ _ _,
+        (x.cfg (m + 1)).nodes v = some lm → (x.cfg (m + 1)).clock v = some tv →
+        lm.st.state = lv.st.state → lm.st.view ⊆ lv.st.view → RestartsBefore x 0 ΔW m v)
     (low : first ≤ tv) (lt : tv < T) (k'Bound : tv ≤ time)
     {checkpointBlock : BeaconBlock preset fork}
     (checkpointKnown : lw.st.state.blocks[data.target.root]? = some checkpointBlock) :
@@ -382,8 +388,8 @@ theorem signerHead_of_duty_direct
     receiverKnown).1
   obtain ⟨signerHead, signerHeadOk, targetRead⟩ := honestData.target_read reachedV anchorSlot
     anchorBoundary (roots v k' lv tv signerKnown signerClock k'Bound) reachedW checkpointKnown
-  have supports := covers tv low lt v k' lv tv signerHead signerKnown signerClock rfl current
-    signerHeadOk
+  have supports := covers tv low lt v k' lv tv signerHead signerKnown signerClock rfl
+    signerRestarts current signerHeadOk
   rw [Store.isAncestor_getHead_root signerHeadOk] at supports
   exact ⟨signerHead.root, supports, targetRead⟩
 
@@ -397,7 +403,7 @@ The caller, the signer and the store are each read at the reading of their own c
 theorem justified_descends_of_duty_direct
     (x : Framework.RealStsMulticastMultisetLog.Exec
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
-    {time T : ℕ} {root : Root} {u : ValidatorIndex} {n : ℕ} {block : BeaconBlock preset fork}
+    {ΔW time T : ℕ} {root : Root} {u : ValidatorIndex} {n : ℕ} {block : BeaconBlock preset fork}
     (anchored : getForkchoiceStore config anchorState anchorBlock = .ok anchor)
     (anchorSlot : anchorBlock.slot = anchorState.slot)
     (anchorBoundary : isStartSlotAtEpoch preset anchorBlock.slot = .ok true)
@@ -405,7 +411,7 @@ theorem justified_descends_of_duty_direct
     {lu : Framework.RealStsMulticastMultisetLog.Local _ _ _}
     (callerKnown : (x.cfg n).nodes u = some lu) {tu : ℕ} (callerClock : (x.cfg n).clock u = some tu)
     (callerHeld : lu.st.state.blocks[root]? = some block) (callerTime : tu ≤ time)
-    (covers : HonestHeadsCover x root tu T) (high : T ≤ time)
+    (covers : HonestHeadsCover x 0 ΔW root tu T) (high : T ≤ time)
     {w : ValidatorIndex} {k : ℕ} {lw : Framework.RealStsMulticastMultisetLog.Local _ _ _}
     (receiverKnown : (x.cfg k).nodes w = some lw) {tw : ℕ}
     (receiverClock : (x.cfg k).clock w = some tw) (atTime : tw = T)
@@ -418,6 +424,16 @@ theorem justified_descends_of_duty_direct
     (signerClock : (x.cfg k').clock v = some tv) {data : AttestationData}
     (duty : MaySign config checks sources anchorState anchorBlock assignment genesisTimeMs v
       tv lv.st.view lv.st.state data)
+    -- The signer's restarts are long enough before its signings with a reading in the window.
+    (signerRestarts : ∀ n (l : Framework.RealStsMulticastMultisetLog.Local _ _ _) t data,
+        (x.cfg n).nodes v = some l → (x.cfg n).clock v = some t →
+        MaySign config checks sources anchorState anchorBlock assignment genesisTimeMs v t
+          l.st.view l.st.state data →
+        tu ≤ t → t < T →
+        ∀ m < n, x.lbl m = .tick v → (∀ j, m < j → j < n → x.lbl j ≠ .tick v) →
+          ∀ lm : Framework.RealStsMulticastMultisetLog.Local _ _ _,
+            (x.cfg (m + 1)).nodes v = some lm → (x.cfg (m + 1)).clock v = some t →
+            lm.st.state = l.st.state → lm.st.view ⊆ l.st.view → RestartsBefore x 0 ΔW m v)
     (target : data.target = lw.st.state.justifiedCheckpoint)
     -- The duty falls between the call and the store's time.
     (afterCall : tu ≤ tv)
@@ -443,8 +459,9 @@ theorem justified_descends_of_duty_direct
   --
   -- The store agrees with the signer on that walk, as honest stores agree on blocks.
   obtain ⟨head, supports, targetRead⟩ := signerHead_of_duty_direct x anchored anchorSlot
-    anchorBoundary roots covers signerKnown signerClock receiverKnown duty afterCall (by omega)
-    k'Bound justifiedKnown
+    anchorBoundary roots covers signerKnown signerClock receiverKnown duty
+    (signerRestarts k' lv tv data signerKnown signerClock duty afterCall (by omega)) afterCall
+    (by omega) k'Bound justifiedKnown
   -- The signer holds the root, as the same block as the caller.
   have rootRead := supports
   unfold Store.isAncestor at rootRead
@@ -511,29 +528,33 @@ A step at a time covers the up-to-date heads of the stores whose own clocks read
 private theorem cover_of_steps_direct
     {x : Framework.RealStsMulticastMultisetLog.Exec
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor)}
-    {root : Root} {first last : ℕ} {P : Prop}
-    (step : ∀ T, first ≤ T → T ≤ last → HonestHeadsCover x root first T →
+    {GST ΔW : ℕ} {root : Root} {first last : ℕ} {P : Prop}
+    (step : ∀ T, first ≤ T → T ≤ last → HonestHeadsCover x GST ΔW root first T →
       ∀ a i l t hd, (x.cfg i).nodes a = some l → (x.cfg i).clock a = some t → t = T →
+        (∀ m < i, x.lbl m = .tick a → (∀ j, m < j → j < i → x.lbl j ≠ .tick a) →
+          ∀ lm, (x.cfg (m + 1)).nodes a = some lm → (x.cfg (m + 1)).clock a = some t →
+          lm.st.state = l.st.state → lm.st.view ⊆ l.st.view → RestartsBefore x GST ΔW m a) →
         UpToDate config checks sources t l.st.view l.st.state →
         l.st.state.getHead config = .ok hd →
         l.st.state.isAncestor hd ⟨root, .pending⟩ = .ok true ∨ P) :
-    HonestHeadsCover x root first (last + 1) ∨ P := by
+    HonestHeadsCover x GST ΔW root first (last + 1) ∨ P := by
   by_cases alternative : P
   · exact .inr alternative
   left
   -- Coverage up to each bound `T ≤ last + 1`, by induction on `T`.
-  have all : ∀ T, T ≤ last + 1 → HonestHeadsCover x root first T := by
+  have all : ∀ T, T ≤ last + 1 → HonestHeadsCover x GST ΔW root first T := by
     intro T
     induction T with
     | zero => intro _ earlier low high; omega
     | succ T ih =>
-      intro bound earlier low high a i l t hd known clock atTime upToDate headOk
+      intro bound earlier low high a i l t hd known clock atTime restarts upToDate headOk
       by_cases before : earlier < T
-      · exact ih (by omega) earlier low before a i l t hd known clock atTime upToDate headOk
+      · exact ih (by omega) earlier low before a i l t hd known clock atTime restarts upToDate
+          headOk
       have same : earlier = T := by omega
       subst same
-      exact (step earlier low (by omega) (ih (by omega)) a i l t hd known clock atTime upToDate
-        headOk).resolve_right alternative
+      exact (step earlier low (by omega) (ih (by omega)) a i l t hd known clock atTime restarts
+        upToDate headOk).resolve_right alternative
   exact all (last + 1) le_rfl
 
 /-- A receiver that keeps the root viable relates it to each earlier finalized checkpoint.
@@ -656,7 +677,9 @@ private theorem justified_descends_of_signer_direct
     (x : Framework.RealStsMulticastMultisetLog.Exec
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
     (unforgeable : UnforgeableOnRun x)
-    {Δ time T : ℕ} {root : Root} {callEpoch : Epoch} {callSlot : Slot} {callStart : UInt64}
+    (hclock : Framework.RealStsMulticastMultisetLog.ClockAtTime x.toObservedRun)
+    (hacts : Framework.RealStsMulticastMultisetLog.ActsWithinSkew 0 x.toObservedRun)
+    {Δ ΔW time T : ℕ} {root : Root} {callEpoch : Epoch} {callSlot : Slot} {callStart : UInt64}
     {u : ValidatorIndex} {n : ℕ} {block : BeaconBlock preset fork}
     (anchored : getForkchoiceStore config anchorState anchorBlock = .ok anchor)
     (anchorSlot : anchorBlock.slot = anchorState.slot)
@@ -671,7 +694,7 @@ private theorem justified_descends_of_signer_direct
     (callStartOk : computeTimeAtSlotMs config genesisTimeMs callSlot = .ok callStart)
     (timeEq : tu = callStart.toNat) (blockLe : block.slot ≤ callSlot)
     (callEpochEq : computeEpochAtSlot preset callSlot = callEpoch)
-    (covers : HonestHeadsCover x root tu T) (high : T ≤ time)
+    (covers : HonestHeadsCover x 0 ΔW root tu T) (high : T ≤ time)
     {w : ValidatorIndex} {k : ℕ} {head : ForkChoiceNode} {current : Slot}
     {lw : Framework.RealStsMulticastMultisetLog.Local _ _ _}
     (receiverKnown : (x.cfg k).nodes w = some lw) {tw : ℕ}
@@ -681,13 +704,17 @@ private theorem justified_descends_of_signer_direct
     (headOk : lw.st.state.getHead config = .ok head)
     (currentOk : lw.st.state.getCurrentSlot config = .ok current)
     (later : callEpoch < lw.st.state.justifiedCheckpoint.epoch)
-    (signer : ∃ v i, v ∉ (x.cfg i).adv ∧ x.stamp i ≤ x.stamp k ∧ ∃ m ∈ sentOf (x.cfg i),
+    {anchorTime : UInt64}
+    (anchorTimeOk : computeTimeAtSlotMs config genesisTimeMs anchorBlock.slot = .ok anchorTime)
+    (anchorRoom : ΔW ≤ anchorTime.toNat)
+    (signer : ∃ v ∈ UpHonest x (anchorTime.toNat - ΔW) time, ∃ i, v ∉ (x.cfg i).adv ∧
+      x.stamp i ≤ x.stamp k ∧ ∃ m ∈ sentOf (x.cfg i),
       ∃ data, (v, data) ∈ statements config checks anchorState anchorBlock m ∧
         data.target = lw.st.state.justifiedCheckpoint ∧ data.slot < current) :
     lw.st.state.isAncestor
       ⟨lw.st.state.justifiedCheckpoint.root, .pending⟩ ⟨root, .pending⟩ = .ok true ∨
       HonestCollision x time := by
-  obtain ⟨v, i, honest, -, m, sent, data, member, target, before⟩ := signer
+  obtain ⟨v, mem, i, honest, -, m, sent, data, member, target, before⟩ := signer
   have laterData : callEpoch < data.target.epoch := target ▸ later
   -- The signer voted for the checkpoint at its duty, after the call and before the store's time.
   obtain ⟨k', lv, tv, signerKnown, signerClock, low', high', duty⟩ :=
@@ -710,6 +737,19 @@ private theorem justified_descends_of_signer_direct
     have above := Nat.mul_le_mul_right preset.SLOTS_PER_EPOCH.toNat (Nat.succ_le_of_lt epochLt)
     rw [Nat.succ_mul] at above
     omega
+  -- The anchor block's slot starts by the call: the caller holds the root's block, at or after it.
+  have anchorLe : anchorTime.toNat ≤ tu := by
+    have callerReached := (reachable_direct x (fun _ => Store.Reachable.anchor anchored) n u lu
+      callerKnown).1
+    have anchorSlotLe := callerReached.anchorSlot_le (UInt64.le_of_eq anchorSlot) callerHeld
+    obtain ⟨anchorTime', anchorTimeOk', -, anchorLeStart⟩ :=
+      exists_timeAtSlotMs_of_le (UInt64.le_trans anchorSlotLe blockLe) callStartOk
+    rw [anchorTimeOk, Except.ok.injEq] at anchorTimeOk'
+    subst anchorTime'
+    have := UInt64.le_iff_toNat_le.mp anchorLeStart
+    omega
+  -- The signer is in the moved honest set, so it restarted long before its signings after the call.
+  have signerRestarts := signerRestarts_of_upHonest x hclock hacts anchorRoom mem
   -- The coverage at that time puts the signer's head above the root.
   --
   -- The checkpoint is that head's block at the start of a later epoch, so it sits above the root.
@@ -717,7 +757,10 @@ private theorem justified_descends_of_signer_direct
   -- The store agrees with the signer on that walk, as honest stores agree on blocks.
   exact justified_descends_of_duty_direct x anchored anchorSlot anchorBoundary roots
     callerKnown callerClock callerHeld callerTime covers high receiverKnown receiverClock atTime
-    justifiedKnown boundaryLe signerKnown signerClock duty target (by omega) high'
+    justifiedKnown boundaryLe signerKnown signerClock duty
+    (fun n l t data known clock may low lt =>
+      signerRestarts n l t data known clock may (anchorLe.trans low) (Nat.lt_of_lt_of_le lt high))
+    target (by omega) high'
 
 /-! ## The stake where honest stores count votes -/
 

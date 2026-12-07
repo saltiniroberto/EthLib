@@ -468,7 +468,8 @@ theorem receiverWindowExitsNear_of_sourceOnParentChain_direct
     (anchorSlot : anchorBlock.slot = anchorState.slot)
     -- The bound needs a seed lookahead of at least three.
     (positive : 0 < preset.SLOTS_PER_EPOCH.toNat) (fixedWindow : preset.SeedLookaheadAtLeastThree)
-    {time : ℕ} {u : ValidatorIndex} {n : ℕ} {lu : Framework.RealStsMulticastMultisetLog.Local _ _ _}
+    {ΔW time : ℕ} {u : ValidatorIndex} {n : ℕ}
+    {lu : Framework.RealStsMulticastMultisetLog.Local _ _ _}
     (callerKnown : (x.cfg n).nodes u = some lu) {tu : ℕ}
     (callerClock : (x.cfg n).clock u = some tu) (callerTime : tu ≤ time)
     {checkpoint : Checkpoint}
@@ -482,8 +483,8 @@ theorem receiverWindowExitsNear_of_sourceOnParentChain_direct
     (firstOk : addChecked parent.slot 1 = .ok first)
     -- The bound needs a checkpoint at most two epochs before the parent.
     (onChain : SourceOnParentChain lu.st.state checkpoint block.parentRoot parent)
-    (parentCovers : HonestHeadsCover x block.parentRoot tu (time + 1)) :
-    ReceiverWindowExitsNearWith x (computeEpochAtSlot preset parent.slot) source first
+    (parentCovers : HonestHeadsCover x 0 ΔW block.parentRoot tu (time + 1)) :
+    ReceiverWindowExitsNearWith x ΔW (computeEpochAtSlot preset parent.slot) source first
         tu time (exitReserveNear source) ∨
       HonestCollision x time := by
   -- The honest stores by the horizon agree on their blocks, or two of them collide.
@@ -492,7 +493,7 @@ theorem receiverWindowExitsNear_of_sourceOnParentChain_direct
   · exact .inr collision
   left
   intro w k lw tw head current finish receiverEpoch receiverKnown receiverClock lowK highK
-    upToDate headOk currentOk finishOk epochOk nearParent
+    restarts upToDate headOk currentOk finishOk epochOk nearParent
   have same : ∀ (r : Root) left right, lu.st.state.blocks[r]? = some left →
       lw.st.state.blocks[r]? = some right → left = right :=
     agree u w n k lu lw tu tw callerKnown callerClock callerTime receiverKnown receiverClock highK
@@ -503,7 +504,8 @@ theorem receiverWindowExitsNear_of_sourceOnParentChain_direct
     simp only [computeEpochAtSlot, UInt64.toNat_div]
   -- The receiver's head descends from the parent.
   have descends : lw.st.state.isAncestor head ⟨block.parentRoot, .pending⟩ = .ok true :=
-    parentCovers _ lowK (by omega) w k lw tw head receiverKnown receiverClock rfl upToDate headOk
+    parentCovers _ lowK (by omega) w k lw tw head receiverKnown receiverClock rfl restarts upToDate
+      headOk
   obtain ⟨headState, headStateFound, run, sourceEpoch⟩ :=
     headRun_of_sourceOnParentChain_direct x anchored anchorSlot positive callerKnown receiverKnown
       same sourceOk parentOk onChain descends

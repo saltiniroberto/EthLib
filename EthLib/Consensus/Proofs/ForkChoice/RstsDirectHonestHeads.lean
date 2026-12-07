@@ -271,7 +271,11 @@ private theorem justifiedState_or_evidence_direct
     (anchored : getForkchoiceStore config anchorState anchorBlock = .ok anchor)
     (anchorSlot : anchorBlock.slot = anchorState.slot)
     (anchorBoundary : isStartSlotAtEpoch preset anchorBlock.slot = .ok true)
-    (signed : JustifiedHonestlySigned x anchor.justifiedCheckpoint.epoch 0 last)
+    {anchorTime : UInt64}
+    (_anchorTimeOk : computeTimeAtSlotMs config genesisTimeMs anchorBlock.slot = .ok anchorTime)
+    (_anchorRoom : ΔW ≤ anchorTime.toNat)
+    (signed : JustifiedHonestlySigned x anchor.justifiedCheckpoint.epoch (anchorTime.toNat - ΔW) 0
+      last)
     (roots : HeldBlockStateRootsNonzero x last) (absent : AnchorParentAbsent x last)
     {horizon : Epoch} (bounded : HonestStoreEpochsBounded x horizon last)
     (parameters : DirectSafety.Parameters preset) {g : ForkedBeaconState preset}
@@ -319,7 +323,7 @@ private theorem justifiedState_or_evidence_direct
   -- An honest validator signed the justified checkpoint before the store's current slot.
   obtain ⟨current, currentOk, -, -⟩ := (forward (k + 1) w l known).1.slots_le_current slots
     anchorLe
-  obtain ⟨v, i, honestI, iLe, m, sent, data, member, target, before⟩ :=
+  obtain ⟨v, -, i, honestI, iLe, m, sent, data, member, target, before⟩ :=
     signed w k l t current acts known clock (Nat.zero_le _) hk upToDate currentOk later
   -- It signed that vote where it was up, at a duty.
   obtain ⟨k', k'Lt, lv', t', knownV', clockV', upV', duty⟩ :=
@@ -497,7 +501,11 @@ theorem honestHeadsExist_or_evidence_direct
     (anchored : getForkchoiceStore config anchorState anchorBlock = .ok anchor)
     (anchorSlot : anchorBlock.slot = anchorState.slot)
     (anchorBoundary : isStartSlotAtEpoch preset anchorBlock.slot = .ok true)
-    (signed : JustifiedHonestlySigned x anchor.justifiedCheckpoint.epoch 0 last)
+    {anchorTime : UInt64}
+    (anchorTimeOk : computeTimeAtSlotMs config genesisTimeMs anchorBlock.slot = .ok anchorTime)
+    (anchorRoom : ΔW ≤ anchorTime.toNat)
+    (signed : JustifiedHonestlySigned x anchor.justifiedCheckpoint.epoch (anchorTime.toNat - ΔW) 0
+      last)
     (roots : HeldBlockStateRootsNonzero x last) (absent : AnchorParentAbsent x last)
     {horizon : Epoch} (bounded : HonestStoreEpochsBounded x horizon last)
     (parameters : DirectSafety.Parameters preset) {g : ForkedBeaconState preset}
@@ -513,7 +521,8 @@ theorem honestHeadsExist_or_evidence_direct
     HonestHeadsExist x 0 ΔW first last ∨ HonestCollision x last ∨
       HistoricalDirectSafetyEvidence x pre last := by
   rcases justifiedState_or_evidence_direct pos delivery hclock hacts relays unforgeable noCut slots
-      admitted fits prompt votes anchored anchorSlot anchorBoundary signed roots absent bounded
+      admitted fits prompt votes anchored anchorSlot anchorBoundary anchorTimeOk anchorRoom signed
+      roots absent bounded
       parameters genesis pre heldEarly enough terminal with states | alternative
   · left
     have sound : Invariant anchorState := (DirectSafety.run_justified_separated pre genesis).1
@@ -553,7 +562,11 @@ theorem honestHeadsExist_or_evidence_of_gloas_direct
     (anchored : getForkchoiceStore config anchorState anchorBlock = .ok anchor)
     (anchorSlot : anchorBlock.slot = anchorState.slot)
     (anchorBoundary : isStartSlotAtEpoch preset anchorBlock.slot = .ok true)
-    (signed : JustifiedHonestlySigned x anchor.justifiedCheckpoint.epoch 0 last)
+    {anchorTime : UInt64}
+    (anchorTimeOk : computeTimeAtSlotMs config genesisTimeMs anchorBlock.slot = .ok anchorTime)
+    (anchorRoom : ΔW ≤ anchorTime.toNat)
+    (signed : JustifiedHonestlySigned x anchor.justifiedCheckpoint.epoch (anchorTime.toNat - ΔW) 0
+      last)
     (roots : HeldBlockStateRootsNonzero x last) (absent : AnchorParentAbsent x last)
     {horizon : Epoch} (bounded : HonestStoreEpochsBounded x horizon last)
     (parameters : DirectSafety.Parameters preset) {g : ForkedBeaconState preset}
@@ -571,7 +584,8 @@ theorem honestHeadsExist_or_evidence_of_gloas_direct
   have slots : 0 < config.SLOT_DURATION_MS := UInt64.lt_trans (by decide) weights.slots
   have sound : Invariant anchorState := (DirectSafety.run_justified_separated pre genesis).1
   rcases justifiedState_or_evidence_direct pos delivery hclock hacts relays unforgeable noCut slots
-      admitted fits prompt votes anchored anchorSlot anchorBoundary signed roots absent bounded
+      admitted fits prompt votes anchored anchorSlot anchorBoundary anchorTimeOk anchorRoom signed
+      roots absent bounded
       parameters genesis pre heldEarly enough terminal with states | alternative
   swap
   · exact .inr alternative
@@ -619,7 +633,11 @@ theorem honestHeadsExist_or_evidence_of_gated_direct
     (anchored : getForkchoiceStore config anchorState anchorBlock = .ok anchor)
     (anchorSlot : anchorBlock.slot = anchorState.slot)
     (anchorBoundary : isStartSlotAtEpoch preset anchorBlock.slot = .ok true)
-    (signed : JustifiedHonestlySigned x anchor.justifiedCheckpoint.epoch 0 last)
+    {anchorTime : UInt64}
+    (anchorTimeOk : computeTimeAtSlotMs config genesisTimeMs anchorBlock.slot = .ok anchorTime)
+    (anchorRoom : ΔW ≤ anchorTime.toNat)
+    (signed : JustifiedHonestlySigned x anchor.justifiedCheckpoint.epoch (anchorTime.toNat - ΔW) 0
+      last)
     (roots : HeldBlockStateRootsNonzero x last) (absent : AnchorParentAbsent x last)
     {horizon : Epoch} (bounded : HonestStoreEpochsBounded x horizon last)
     (parameters : DirectSafety.Parameters preset) {g : ForkedBeaconState preset}
@@ -639,11 +657,13 @@ theorem honestHeadsExist_or_evidence_of_gated_direct
       HistoricalDirectSafetyEvidence x pre last := by
   by_cases gloas : .glamsterdam ≤ fork
   · exact honestHeadsExist_or_evidence_of_gloas_direct pos delivery hclock hacts relays
-      unforgeable noCut gloas admitted fits prompt votes anchored anchorSlot anchorBoundary signed
+      unforgeable noCut gloas admitted fits prompt votes anchored anchorSlot anchorBoundary
+      anchorTimeOk anchorRoom signed
       roots absent bounded parameters genesis pre heldEarly enough terminal scoreFits (fit gloas)
       (weights gloas) (room gloas) (supply gloas) first
   · exact honestHeadsExist_or_evidence_direct pos delivery hclock hacts relays unforgeable noCut
       slots (Nat.lt_of_not_le gloas) admitted fits prompt votes anchored anchorSlot anchorBoundary
+      anchorTimeOk anchorRoom
       signed roots absent bounded parameters genesis pre heldEarly enough terminal ceiling
       scoreFits seeds first
 

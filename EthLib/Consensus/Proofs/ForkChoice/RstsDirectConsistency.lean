@@ -124,6 +124,41 @@ private theorem pinned_count_direct
 
 /-! ## The duties of honest signers -/
 
+/-- Two ticks of one validator at one reading are taken at the same real time. -/
+private theorem stamp_eq_of_ticks_same_reading
+    (x : Framework.RealStsMulticastMultisetLog.Exec
+      (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
+    (hclock : Framework.RealStsMulticastMultisetLog.ClockAtTime x.toObservedRun)
+    (hacts : Framework.RealStsMulticastMultisetLog.ActsWithinSkew 0 x.toObservedRun)
+    {m n t : ℕ} {u : ValidatorIndex}
+    (tickM : x.lbl m = .tick u) (clockM : (x.cfg (m + 1)).clock u = some t)
+    (tickN : x.lbl n = .tick u) (clockN : (x.cfg n).clock u = some t) :
+    x.stamp (m + 1) = x.stamp (n + 1) := by
+  have clock₀ : (x.cfg m).clock u = some t :=
+    ((x.step_at m).clock_eq (by rw [tickM]; intro _; simp) (by rw [tickM]; simp)).symm.trans clockM
+  rw [(tick_at_real_time x hclock hacts clock₀ tickM).1,
+    (tick_at_real_time x hclock hacts clockN tickN).1]
+
+/-- A caller restarted long before its call tick restarted long before its last tick before it.
+
+That last tick reads the call's reading, so both ticks are taken at the same real time. -/
+private theorem formL_of_restartsBefore_at_call
+    (x : Framework.RealStsMulticastMultisetLog.Exec
+      (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
+    (hclock : Framework.RealStsMulticastMultisetLog.ClockAtTime x.toObservedRun)
+    (hacts : Framework.RealStsMulticastMultisetLog.ActsWithinSkew 0 x.toObservedRun)
+    {GST ΔW n tu : ℕ} {u : ValidatorIndex} {lu : Framework.RealStsMulticastMultisetLog.Local _ _ _}
+    (callTick : x.lbl n = .tick u) (_callerKnown : (x.cfg n).nodes u = some lu)
+    (callerClock : (x.cfg n).clock u = some tu)
+    (callerRestarts : RestartsBefore x GST ΔW n u) :
+    ∀ m < n, x.lbl m = .tick u → (∀ j, m < j → j < n → x.lbl j ≠ .tick u) →
+      ∀ lm : Framework.RealStsMulticastMultisetLog.Local _ _ _,
+        (x.cfg (m + 1)).nodes u = some lm → (x.cfg (m + 1)).clock u = some tu →
+        lm.st.state = lu.st.state → lm.st.view ⊆ lu.st.view → RestartsBefore x GST ΔW m u := by
+  intro m mn tickM _ lm _ clockM _ _ l keep lm' restart
+  rw [stamp_eq_of_ticks_same_reading x hclock hacts tickM clockM callTick callerClock]
+  exact callerRestarts l keep (lm'.trans mn) restart
+
 /-- An honest duty for a checkpoint makes the checkpoint comparable with a covered root.
 
 The signer's own clock reads a time in the covered interval, and the store's reads at most `time`.
@@ -137,13 +172,13 @@ private theorem comparable_of_duty_direct
     (anchored : getForkchoiceStore config anchorState anchorBlock = .ok anchor)
     (anchorSlot : anchorBlock.slot = anchorState.slot)
     (anchorBoundary : isStartSlotAtEpoch preset anchorBlock.slot = .ok true)
-    {time first T : ℕ}
+    {ΔW time first T : ℕ}
     (roots : HeldBlockStateRootsNonzero x time)
     (agree : ∀ a b i j la lb ta tb, (x.cfg i).nodes a = some la → (x.cfg i).clock a = some ta →
       ta ≤ time → (x.cfg j).nodes b = some lb → (x.cfg j).clock b = some tb → tb ≤ time →
       ∀ (r : Root) (left right : BeaconBlock preset fork),
       la.st.state.blocks[r]? = some left → lb.st.state.blocks[r]? = some right → left = right)
-    {root : Root} (covers : HonestHeadsCover x root first T) (high : T ≤ time)
+    {root : Root} (covers : HonestHeadsCover x 0 ΔW root first T) (high : T ≤ time)
     {v w : ValidatorIndex} {k k' : ℕ} {lv lw : Framework.RealStsMulticastMultisetLog.Local _ _ _}
     (signerKnown : (x.cfg k').nodes v = some lv) {tv : ℕ}
     (signerClock : (x.cfg k').clock v = some tv) (receiverKnown : (x.cfg k).nodes w = some lw)
@@ -151,6 +186,16 @@ private theorem comparable_of_duty_direct
     {data : AttestationData}
     (duty : MaySign config checks sources anchorState anchorBlock assignment genesisTimeMs v
       tv lv.st.view lv.st.state data)
+    -- The signer's restarts are long enough before its signings with a reading in the window.
+    (signerRestarts : ∀ n (l : Framework.RealStsMulticastMultisetLog.Local _ _ _) t data,
+      (x.cfg n).nodes v = some l → (x.cfg n).clock v = some t →
+      MaySign config checks sources anchorState anchorBlock assignment genesisTimeMs v t
+        l.st.view l.st.state data →
+      first ≤ t → t < T →
+      ∀ m < n, x.lbl m = .tick v → (∀ j, m < j → j < n → x.lbl j ≠ .tick v) →
+        ∀ lm : Framework.RealStsMulticastMultisetLog.Local _ _ _,
+          (x.cfg (m + 1)).nodes v = some lm → (x.cfg (m + 1)).clock v = some t →
+          lm.st.state = l.st.state → lm.st.view ⊆ l.st.view → RestartsBefore x 0 ΔW m v)
     (low : first ≤ tv) (lt : tv < T) (kBound : tw ≤ time)
     {rootBlock checkpointBlock : BeaconBlock preset fork}
     (known : lw.st.state.blocks[root]? = some rootBlock)
@@ -163,7 +208,8 @@ private theorem comparable_of_duty_direct
   have reachedW := (reachable_direct x (fun _ => Store.Reachable.anchor anchored) k w lw
     receiverKnown).1
   obtain ⟨head, supports, targetRead⟩ := signerHead_of_duty_direct x anchored anchorSlot
-    anchorBoundary roots covers signerKnown signerClock receiverKnown duty low lt k'Bound
+    anchorBoundary roots covers signerKnown signerClock receiverKnown duty
+    (signerRestarts k' lv tv data signerKnown signerClock duty low lt) low lt k'Bound
     checkpointKnown
   exact comparable_of_target_read anchorSlot reachedV reachedW
     (agree v w k' k lv lw tv tw signerKnown signerClock k'Bound receiverKnown receiverClock kBound)

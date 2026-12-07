@@ -594,8 +594,7 @@ theorem justifiedSigned_at_direct
 The stores are read right after ticks of their own, their clocks within the interval.
 
 The signer is up and honest throughout the Byzantine bound's window, which ends at the last time.
-
-So it is not corrupted at the store's step, whose wire carries its vote. -/
+-/
 theorem justifiedHonestlySigned_direct
     (x : Framework.RealStsMulticastMultisetLog.Exec
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
@@ -633,7 +632,7 @@ theorem justifiedHonestlySigned_direct
     -- Its window ends at the last time, and starts no later.
     (ordered : windowFirst ≤ last)
     (byzantine : ByzantineCountedStake x epoch windowFirst first last) :
-    JustifiedHonestlySigned x epoch first last := by
+    JustifiedHonestlySigned x epoch windowFirst first last := by
   classical
   intro w k l t slot tick known clock low high upToDate slotOk later
   -- The store's tick is taken at the real time of its reading, within the window.
@@ -656,7 +655,7 @@ theorem justifiedHonestlySigned_direct
         ⟨root, base, held, shape.imp id fun ⟨slot, childRoot, child, found, parent, le, ok⟩ =>
           ⟨checks, slot, childRoot, child, found, parent, le, ok⟩⟩ epochLt totalOk
       simpa using bound
-  exact ⟨v, k + 1, UpHonest.not_adv honest ordered tickTime, le_rfl, m, sent, data, signed,
+  exact ⟨v, honest, k + 1, UpHonest.not_adv honest ordered tickTime, le_rfl, m, sent, data, signed,
     target, before⟩
 
 /-! ## Honest supporters of a confirmed block -/
@@ -848,7 +847,7 @@ theorem mem_supportersOf_of_latest_signed_direct
     (counted : v ∉ lw.st.state.equivocatingIndices)
     (upToDate : UpToDate config checks sources tw lw.st.view lw.st.state) (bounded : tw ≤ last)
     {due : UInt64} (dueOk : getAttestationDueMs config fork = .ok due)
-    (inSlot : due < config.SLOT_DURATION_MS) {first : ℕ}
+    (inSlot : due < config.SLOT_DURATION_MS) {ΔW first : ℕ}
     (fresh : ∀ (attestation : Attestation preset fork) (signedIn : Message preset fork)
       (startTime : UInt64), message = LatestMessage.ofAttestation attestation →
       signedIn ∈ lw.st.view → (v, attestation.data) ∈ statements config checks anchorState
@@ -858,6 +857,9 @@ theorem mem_supportersOf_of_latest_signed_direct
     {root : Root}
     (safe : ∀ earlier, first ≤ earlier → earlier < tw → ∀ u n l t head,
       (x.cfg n).nodes u = some l → (x.cfg n).clock u = some t → t = earlier →
+      (∀ m < n, x.lbl m = .tick u → (∀ j, m < j → j < n → x.lbl j ≠ .tick u) →
+        ∀ lm, (x.cfg (m + 1)).nodes u = some lm → (x.cfg (m + 1)).clock u = some t →
+        lm.st.state = l.st.state → lm.st.view ⊆ l.st.view → RestartsBefore x 0 ΔW m u) →
       UpToDate config checks sources t l.st.view l.st.state →
       l.st.state.getHead config = .ok head → l.st.state.isAncestor head ⟨root, .pending⟩ = .ok true)
     {rootBlock : BeaconBlock preset fork} (known : lw.st.state.blocks[root]? = some rootBlock)
@@ -865,7 +867,17 @@ theorem mem_supportersOf_of_latest_signed_direct
     (active : v ∈ ((unslashedActiveBalances state).map (·.1)).toFinset)
     (tick : x.lbl k = .tick w)
     (clocks : Framework.RealStsMulticastMultisetLog.ClockAtTime x.toObservedRun)
-    (acts : Framework.RealStsMulticastMultisetLog.ActsWithinSkew 0 x.toObservedRun) :
+    (acts : Framework.RealStsMulticastMultisetLog.ActsWithinSkew 0 x.toObservedRun)
+    -- The signer's restarts are long enough before its signings with a reading in the window.
+    (signerRestarts : ∀ n (l : Framework.RealStsMulticastMultisetLog.Local _ _ _) t data,
+        (x.cfg n).nodes v = some l → (x.cfg n).clock v = some t →
+        MaySign config checks sources anchorState anchorBlock assignment genesisTimeMs v t
+          l.st.view l.st.state data →
+        first ≤ t → t < tw →
+        ∀ m < n, x.lbl m = .tick v → (∀ j, m < j → j < n → x.lbl j ≠ .tick v) →
+          ∀ lm : Framework.RealStsMulticastMultisetLog.Local _ _ _,
+            (x.cfg (m + 1)).nodes v = some lm → (x.cfg (m + 1)).clock v = some t →
+            lm.st.state = l.st.state → lm.st.view ⊆ l.st.view → RestartsBefore x 0 ΔW m v) :
     v ∈ lw.st.state.supportersOf state ⟨root, .pending⟩ ∨ HonestCollision x last := by
   rcases blocksAgree_or_collision_direct x last with agree | collision
   swap
@@ -884,6 +896,7 @@ theorem mem_supportersOf_of_latest_signed_direct
   obtain ⟨n, earlier, lv, tv, signerKnown, signerClock, duty⟩ :=
     exists_maySign_of_signed_direct x unforgeable (view_subset_sentOf x receiverKnown seen) signed
       honestAfter
+  have signerAt := signerRestarts n lv tv _ signerKnown signerClock duty
   obtain ⟨committee, _, deadline, genesis, current, honestData, _⟩ := duty
   obtain ⟨startTime, due', startOk, dueOk', timeEq⟩ := deadline
   have dueEq := Except.ok.inj (dueOk'.symm.trans dueOk)
@@ -917,7 +930,8 @@ theorem mem_supportersOf_of_latest_signed_direct
     subst slot
     exact UInt64.lt_irrefl _ past
   obtain ⟨_, _, _, dataRoot, _, _⟩ := getAttestationData_eq_ok_iff.mp made
-  have supported := safe _ firstLe before v n lv tv head signerKnown signerClock rfl current headOk
+  have supported := safe _ firstLe before v n lv tv head signerKnown signerClock rfl
+    (signerAt firstLe before) current headOk
   obtain ⟨sourceBlock, sourceKnown⟩ : ∃ b, lv.st.state.blocks[root]? = some b := by
     unfold Store.isAncestor at supported
     simp only [bind_ok_iff] at supported

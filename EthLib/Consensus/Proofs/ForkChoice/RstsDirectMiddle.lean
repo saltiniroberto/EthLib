@@ -94,6 +94,95 @@ theorem UpHonest.mono
   have finishCast : (last' : ℝ) ≤ last := by exact_mod_cast finish
   exact mem i (startCast.trans low) (high.trans finishCast)
 
+/-- A member of the honest set, read at a tick of its own in the window, restarted long before it.
+
+The reading is at least `ΔW` after the set's start and after `GST`, and at most its end. -/
+private theorem restartsBefore_of_upHonest
+    (x : Framework.RealStsMulticastMultisetLog.Exec
+      (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
+    (hclock : Framework.RealStsMulticastMultisetLog.ClockAtTime x.toObservedRun)
+    (hacts : Framework.RealStsMulticastMultisetLog.ActsWithinSkew 0 x.toObservedRun)
+    {GST ΔW lo hi m t : ℕ} {v : ValidatorIndex}
+    (mem : v ∈ UpHonest x lo hi)
+    (tick : x.lbl m = .tick v) (clock : (x.cfg (m + 1)).clock v = some t)
+    (late : lo + ΔW ≤ t) (synced : GST + ΔW ≤ t) (inside : t ≤ hi) :
+    RestartsBefore x GST ΔW m v := by
+  have clock₀ : (x.cfg m).clock v = some t :=
+    ((x.step_at m).clock_eq (by rw [tick]; intro _; simp) (by rw [tick]; simp)).symm.trans clock
+  have atTime := tick_at_real_time x hclock hacts clock₀ tick
+  intro l keep lt restart
+  rw [atTime.1]
+  by_cases early : x.stamp (l + 1) < lo
+  · have h1 : (lo : ℝ) + ΔW ≤ t := by exact_mod_cast late
+    have h2 : (GST : ℝ) + ΔW ≤ t := by exact_mod_cast synced
+    rcases max_cases (x.stamp (l + 1)) (GST : ℝ) with ⟨h, _⟩ | ⟨h, _⟩ <;> rw [h] <;> linarith
+  · exfalso
+    have ended : x.stamp l ≤ hi := by
+      have h3 : x.stamp l ≤ x.stamp m := x.stamp_mono lt.le
+      have h4 : (t : ℝ) ≤ hi := by exact_mod_cast inside
+      linarith [atTime.2]
+    obtain ⟨notCrashed, known, -⟩ := mem l (le_of_not_gt early) ended
+    have hstep := x.step l
+    rw [restart] at hstep
+    obtain ⟨⟨-, down, -⟩, -⟩ := hstep
+    rcases down with h | h
+    · exact notCrashed h
+    · exact known h
+
+/-- A member of the moved honest set restarted long before each of its own ticks in the window. -/
+private theorem restartsBefore_of_moved_upHonest
+    (x : Framework.RealStsMulticastMultisetLog.Exec
+      (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
+    (hclock : Framework.RealStsMulticastMultisetLog.ClockAtTime x.toObservedRun)
+    (hacts : Framework.RealStsMulticastMultisetLog.ActsWithinSkew 0 x.toObservedRun)
+    {ΔW lo hi : ℕ} {v : ValidatorIndex} (room : ΔW ≤ lo)
+    (mem : v ∈ UpHonest x (lo - ΔW) hi) :
+    ∀ m t, x.lbl m = .tick v → (x.cfg (m + 1)).clock v = some t → lo ≤ t → t < hi →
+      RestartsBefore x 0 ΔW m v :=
+  fun _ _ tick clock low high =>
+    restartsBefore_of_upHonest x hclock hacts mem tick clock (by omega) (by omega) high.le
+
+/-- A member of the moved honest set restarted long before its last tick before each signing.
+
+The signings are those with a reading in the window. -/
+private theorem signerRestarts_of_upHonest
+    (x : Framework.RealStsMulticastMultisetLog.Exec
+      (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
+    (hclock : Framework.RealStsMulticastMultisetLog.ClockAtTime x.toObservedRun)
+    (hacts : Framework.RealStsMulticastMultisetLog.ActsWithinSkew 0 x.toObservedRun)
+    {ΔW lo hi : ℕ} {v : ValidatorIndex} (room : ΔW ≤ lo)
+    (mem : v ∈ UpHonest x (lo - ΔW) hi) :
+    ∀ n (l : Framework.RealStsMulticastMultisetLog.Local _ _ _) t data,
+      (x.cfg n).nodes v = some l → (x.cfg n).clock v = some t →
+      MaySign config checks sources anchorState anchorBlock assignment genesisTimeMs v t
+        l.st.view l.st.state data →
+      lo ≤ t → t < hi →
+      ∀ m < n, x.lbl m = .tick v → (∀ j, m < j → j < n → x.lbl j ≠ .tick v) →
+        ∀ lm : Framework.RealStsMulticastMultisetLog.Local _ _ _,
+          (x.cfg (m + 1)).nodes v = some lm → (x.cfg (m + 1)).clock v = some t →
+          lm.st.state = l.st.state → lm.st.view ⊆ l.st.view → RestartsBefore x 0 ΔW m v :=
+  fun _ _ t _ _ _ _ low high m _ tick _ _ _ clock _ _ =>
+    restartsBefore_of_moved_upHonest x hclock hacts room mem m t tick clock low high
+
+/-- A member of the moved honest set restarted long before its last tick before each vote.
+
+The votes are those with a reading in the window. -/
+private theorem voterRestarts_of_upHonest
+    (x : Framework.RealStsMulticastMultisetLog.Exec
+      (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
+    (hclock : Framework.RealStsMulticastMultisetLog.ClockAtTime x.toObservedRun)
+    (hacts : Framework.RealStsMulticastMultisetLog.ActsWithinSkew 0 x.toObservedRun)
+    {ΔW lo hi : ℕ} {v : ValidatorIndex} (room : ΔW ≤ lo)
+    (mem : v ∈ UpHonest x (lo - ΔW) hi) :
+    ∀ n slot committeeIndex t l attestation indexed,
+      VoteAt x v slot committeeIndex t n l attestation indexed → lo ≤ t → t < hi →
+      ∀ m < n, x.lbl m = .tick v → (∀ j, m < j → j < n → x.lbl j ≠ .tick v) →
+        ∀ lm : Framework.RealStsMulticastMultisetLog.Local _ _ _,
+          (x.cfg (m + 1)).nodes v = some lm → (x.cfg (m + 1)).clock v = some t →
+          lm.st.state = l.st.state → lm.st.view ⊆ l.st.view → RestartsBefore x 0 ΔW m v :=
+  fun _ _ _ t _ _ _ _ low high m _ tick _ _ _ clock _ _ =>
+    restartsBefore_of_moved_upHonest x hclock hacts room mem m t tick clock low high
+
 /-! ## Votes on the wire -/
 
 /-- A validator signs a vote with a target, in a message on the wire by a real time.
@@ -136,13 +225,13 @@ def HonestTargetVotes
 
 The stores are read right after a tick of their own, their clocks from the first time to the last.
 
-The signer is not corrupted at a step whose wire carries its vote.
+The signer is up and honest from the set's start, and not corrupted where the wire has its vote.
 
 The real time of that step is at most the real time of the store's step. -/
 def JustifiedHonestlySigned
     (x : Framework.RealStsMulticastMultisetLog.Exec
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
-    (epoch : Epoch) (first last : ℕ) : Prop :=
+    (epoch : Epoch) (lo first last : ℕ) : Prop :=
   ∀ w k l t (slot : Slot), x.lbl k = .tick w → (x.cfg (k + 1)).nodes w = some l →
     (x.cfg (k + 1)).clock w = some t → first ≤ t → t ≤ last →
     UpToDate config checks sources t l.st.view l.st.state →
@@ -151,9 +240,10 @@ def JustifiedHonestlySigned
     -- A validator not corrupted there signed a vote with that checkpoint as its target.
     --
     -- The vote is of a slot before the store's current slot, in a message on the wire by then.
-    ∃ v i, v ∉ (x.cfg i).adv ∧ x.stamp i ≤ x.stamp (k + 1) ∧ ∃ m ∈ sentOf (x.cfg i), ∃ data,
-      (v, data) ∈ statements config checks anchorState anchorBlock m ∧
-      data.target = l.st.state.justifiedCheckpoint ∧ data.slot < slot
+    ∃ v ∈ UpHonest x lo last, ∃ i, v ∉ (x.cfg i).adv ∧ x.stamp i ≤ x.stamp (k + 1) ∧
+      ∃ m ∈ sentOf (x.cfg i), ∃ data,
+        (v, data) ∈ statements config checks anchorState anchorBlock m ∧
+        data.target = l.st.state.justifiedCheckpoint ∧ data.slot < slot
 
 /-! ## Stake counted by honest stores -/
 
@@ -302,10 +392,13 @@ The window starts at the given slot and ends at the slot before the store's curr
 def ReceiverWindowExitsNearWith
     (x : Framework.RealStsMulticastMultisetLog.Exec
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
-    (parentEpoch : Epoch) (source : BeaconState preset fork) (firstSlot : Slot) (first last : ℕ)
-    (reserve : ℕ) : Prop :=
+    (ΔW : ℕ) (parentEpoch : Epoch) (source : BeaconState preset fork) (firstSlot : Slot)
+    (first last : ℕ) (reserve : ℕ) : Prop :=
   ∀ w k l t (head : ForkChoiceNode) (current finish : Slot) (receiverEpoch : Epoch),
     (x.cfg k).nodes w = some l → (x.cfg k).clock w = some t → first ≤ t → t ≤ last →
+    (∀ m < k, x.lbl m = .tick w → (∀ j, m < j → j < k → x.lbl j ≠ .tick w) →
+      ∀ lm, (x.cfg (m + 1)).nodes w = some lm → (x.cfg (m + 1)).clock w = some t →
+      lm.st.state = l.st.state → lm.st.view ⊆ l.st.view → RestartsBefore x 0 ΔW m w) →
     UpToDate config checks sources t l.st.view l.st.state →
     l.st.state.getHead config = .ok head →
     l.st.state.getCurrentSlot config = .ok current → subChecked current 1 = .ok finish →

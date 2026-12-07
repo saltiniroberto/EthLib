@@ -94,12 +94,12 @@ def JustifiedPinned
 
 The caller's stores are read at the calls, where it is known, and their times on its own clock.
 
-The earlier call's count is up and honest from the first slot of the epoch to the horizon. -/
+The earlier call's count is up and honest from `ΔW` before the epoch's first slot to the horizon. -/
 def TargetChecked
     (x : Framework.RealStsMulticastMultisetLog.Exec
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
-    (margin : ℕ) (anchorRoot : Root) (u : ValidatorIndex) (n : ℕ) (epoch : Epoch) (root : Root)
-    (coveredUntil last : ℕ) : Prop :=
+    (GST ΔW : ℕ) (margin : ℕ) (anchorRoot : Root) (u : ValidatorIndex) (n : ℕ) (epoch : Epoch)
+    (root : Root) (coveredUntil last : ℕ) : Prop :=
   ∀ ln, (x.cfg n).nodes u = some ln →
   ∃ k ≤ n, ∃ origin tk, (x.cfg k).clock u = some tk ∧
     ln.st.state.getBlockEpoch root = .ok epoch ∧
@@ -117,23 +117,24 @@ def TargetChecked
       lk.st.state.isAncestor ⟨head.root, .pending⟩ ⟨origin, .pending⟩ = .ok true ∧
       (∀ epochStart begin, computeStartSlotAtEpoch preset epoch = .ok epochStart →
         computeTimeAtSlotMs config genesisTimeMs epochStart = .ok begin →
-        ReservedTargetVotes x begin.toNat last margin u k head.root) ∧
+        GST + ΔW ≤ begin.toNat ∧
+          ReservedTargetVotes x (begin.toNat - ΔW) last margin u k head.root) ∧
       ∃ slot begin, lk.st.state.getCurrentSlot config = .ok slot ∧
         computeTimeAtSlotMs config genesisTimeMs slot = .ok begin ∧ tk = begin.toNat) ∧
     -- Honest heads descend from the origin from that call up to the covered time.
-    HonestHeadsCover x origin tk coveredUntil
+    HonestHeadsCover x GST ΔW origin tk coveredUntil
 
 /-- The checkpoint inputs of one call of the rule that confirmed `root` from `start`.
 
 The rule does not check the reserved count, the first-slot condition or the epoch bounds.
 
-They are assumptions on the run, with counts up and honest from the epoch's first slot to `last`.
+They are run assumptions, with counts up and honest from `ΔW` before the epoch's start to `last`.
 
 The caller's store is read at the call, where it is known. -/
 def CallCheckpointInputs
     (x : Framework.RealStsMulticastMultisetLog.Exec
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
-    (margin : ℕ) (anchorRoot : Root) (u : ValidatorIndex) (n : ℕ)
+    (GST ΔW : ℕ) (margin : ℕ) (anchorRoot : Root) (u : ValidatorIndex) (n : ℕ)
     (fcr : FastConfirmationStore) (head : ForkChoiceNode) (start root : Root) (last : ℕ) :
     Prop :=
   ∀ l t, (x.cfg n).nodes u = some l → (x.cfg n).clock u = some t →
@@ -146,11 +147,12 @@ def CallCheckpointInputs
     isStartSlotAtEpoch preset slot = .ok false →
     computeStartSlotAtEpoch preset (computeEpochAtSlot preset slot) = .ok epochStart →
     computeTimeAtSlotMs config genesisTimeMs epochStart = .ok begin →
-      ReservedTargetVotes x begin.toNat last margin u n head.root) ∧
+      GST + ΔW ≤ begin.toNat ∧
+        ReservedTargetVotes x (begin.toNat - ΔW) last margin u n head.root) ∧
   -- The start's epoch, if it is the call's, was checked by an earlier call.
   (∀ epoch, l.st.state.getCurrentStoreEpoch config = .ok epoch →
     l.st.state.getBlockEpoch start = .ok epoch →
-    TargetChecked x margin anchorRoot u n epoch start (t + 1) last) ∧
+    TargetChecked x GST ΔW margin anchorRoot u n epoch start (t + 1) last) ∧
   -- At the epoch's first slot, the root is of an earlier epoch.
   (∀ slot epoch rootEpoch, l.st.state.getCurrentSlot config = .ok slot →
     isStartSlotAtEpoch preset slot = .ok true →
@@ -225,7 +227,7 @@ Each difference is noted above the line that states it. -/
 def TargetIncluded
     (x : Framework.RealStsMulticastMultisetLog.Exec
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
-    (limit : ℕ) : Prop :=
+    (GST ΔW : ℕ) (limit : ℕ) : Prop :=
   ∀ u q n lq ln tq tn, q ≤ n → (x.cfg q).nodes u = some lq → (x.cfg q).clock u = some tq →
     (x.cfg n).nodes u = some ln → (x.cfg n).clock u = some tn → tn ≤ limit →
     ∀ (head : ForkChoiceNode) state total target, ∀ voters : Finset ValidatorIndex,
@@ -260,7 +262,7 @@ def TargetIncluded
       -- Third difference: the target stays canonical from the confirming call to the receiver.
       --
       -- It stays canonical only over that span, not through epoch E + 1.
-      HonestHeadsCover x root tn tw →
+      HonestHeadsCover x GST ΔW root tn tw →
       -- Fourth difference: the conclusion is a held seed above the block, of epoch E or E + 1.
       --
       -- The seed reads the target.
@@ -447,11 +449,12 @@ They apply only when the call walks from its head to the start it selected, thro
 
 An assumption on the run: the count bounds, the realized guards and each member's obligations.
 
-The counts are of validators up and honest from the first slot of the call's epoch to `limit`. -/
+The counts are of validators up and honest from `ΔW` before the call epoch's start to `limit`. -/
 def CallObligations
     (x : Framework.RealStsMulticastMultisetLog.Exec
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
-    (margin limit : ℕ) (u : ValidatorIndex) (optimistic : ℕ → OptimisticStore preset fork) (n : ℕ)
+    (ΔW : ℕ) (margin limit : ℕ) (u : ValidatorIndex)
+    (optimistic : ℕ → OptimisticStore preset fork) (n : ℕ)
     (fcr after : FastConfirmationStore) : Prop :=
   ∀ l, (x.cfg n).nodes u = some l →
   ∀ (head : ForkChoiceNode) (slot : Slot) (start : Root) (source : BeaconState preset fork)
@@ -473,7 +476,7 @@ def CallObligations
       (getCurrentEpoch anchorState < anc.finalizedCheckpoint.epoch →
         l.st.state.blockStates[anc.finalizedCheckpoint.root]? = some fin) →
       (anc.finalizedCheckpoint.epoch ≤ getCurrentEpoch anchorState → fin = anchorState) →
-      TargetCountBounds x begin.toNat limit (margin + pinReserve config pulled anc fin) u n
+      TargetCountBounds x (begin.toNat - ΔW) limit (margin + pinReserve config pulled anc fin) u n
         head.root) ∧
     -- They include the realized justification guards of the accepted roots.
     AcceptedRealizedRecent l.st.state (chain ++ [after.confirmedRoot]) ∧
@@ -489,13 +492,14 @@ The caller's store is read at the call, where it is known. -/
 def CallInvariant
     (x : Framework.RealStsMulticastMultisetLog.Exec
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
-    (margin limit : ℕ) (anchorRoot : Root) (u : ValidatorIndex) (n : ℕ) (root : Root) : Prop :=
+    (GST ΔW : ℕ) (margin limit : ℕ) (anchorRoot : Root) (u : ValidatorIndex) (n : ℕ)
+    (root : Root) : Prop :=
   ∀ l, (x.cfg n).nodes u = some l →
   -- The up-to-date honest heads descend from the root from the next slot to the horizon.
   (∀ slot next following, l.st.state.getCurrentSlot config = .ok slot →
     addChecked slot 1 = .ok next →
     computeTimeAtSlotMs config genesisTimeMs next = .ok following →
-    HonestHeadsCover x root following.toNat (limit + 1)) ∧
+    HonestHeadsCover x GST ΔW root following.toNat (limit + 1)) ∧
   -- If the root is of the current epoch or the one before, an ancestor of it is too.
   --
   -- That ancestor covers the honest heads from the start of the current epoch.
@@ -508,11 +512,11 @@ def CallInvariant
       epoch.toNat ≤ historicalEpoch.toNat + 1 ∧
       computeStartSlotAtEpoch preset epoch = .ok epochStart ∧
       computeTimeAtSlotMs config genesisTimeMs epochStart = .ok epochStartTime ∧
-      HonestHeadsCover x historical epochStartTime.toNat (limit + 1)) ∧
+      HonestHeadsCover x GST ΔW historical epochStartTime.toNat (limit + 1)) ∧
   -- A root of the current epoch passes the target checks of the call, covered to the horizon.
   (∀ epoch, l.st.state.getCurrentStoreEpoch config = .ok epoch →
     l.st.state.getBlockEpoch root = .ok epoch →
-    TargetChecked x margin anchorRoot u n epoch root (limit + 1) limit)
+    TargetChecked x GST ΔW margin anchorRoot u n epoch root (limit + 1) limit)
 
 /-- The evidence alternatives of the call step, in its order. -/
 def Bad {g : ForkedBeaconState preset}
@@ -569,8 +573,10 @@ structure StepCtx {g : ForkedBeaconState preset}
   enough : HeldRunStakeFloor x pre horizon limit
   terminal : HeldTerminalStakeFloor x horizon limit
   pinned : JustifiedPinned x anchorEpoch 0 0 limit
-  signedAll : JustifiedHonestlySigned x anchorEpoch 0 limit
-  included : TargetIncluded x limit
+  signedAll : ∃ anchorTime : UInt64,
+    computeTimeAtSlotMs config genesisTimeMs anchorBlock.slot = .ok anchorTime ∧
+    ΔW ≤ anchorTime.toNat ∧ JustifiedHonestlySigned x anchorEpoch (anchorTime.toNat - ΔW) 0 limit
+  included : TargetIncluded x 0 ΔW limit
   stale : StaleHeadVotersInWindow x limit
   reference : ∃ w m lw tw, ∃ referenceSlot finish : Slot, (x.cfg m).nodes w = some lw ∧
     (x.cfg m).clock w = some tw ∧ limit ≤ tw ∧

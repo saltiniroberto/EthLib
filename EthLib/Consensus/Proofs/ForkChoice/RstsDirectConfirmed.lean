@@ -207,13 +207,13 @@ A head is read at a step where its validator's own clock reads at most the limit
 private theorem anchor_cover_direct
     {x : Framework.RealStsMulticastMultisetLog.Exec
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor)}
-    {limit : ℕ}
+    {ΔW limit : ℕ}
     (anchored : getForkchoiceStore config anchorState anchorBlock = .ok anchor)
     (anchorSlot : anchorBlock.slot = anchorState.slot)
     (anchorBoundary : isStartSlotAtEpoch preset anchorBlock.slot = .ok true)
     (absent : AnchorParentAbsent x limit) :
-    HonestHeadsCover x anchor.finalizedCheckpoint.root 0 (limit + 1) := by
-  intro time _ lt a i l t hd known clock atTime _ headOk
+    HonestHeadsCover x 0 ΔW anchor.finalizedCheckpoint.root 0 (limit + 1) := by
+  intro time _ lt a i l t hd known clock atTime _ _ headOk
   have bound : t ≤ limit := by omega
   have reached := (reachable_direct x (fun _ => Store.Reachable.anchor anchored) i a l known).1
   have toJustified := Store.isAncestor_getHead headOk
@@ -232,7 +232,7 @@ A head is read at a step where its validator's own clock reads a time in the int
 theorem walk_covers_direct
     {x : Framework.RealStsMulticastMultisetLog.Exec
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor)}
-    {first last : ℕ} {P : Prop} {start : Root} (members : List Root)
+    {GST ΔW first last : ℕ} {P : Prop} {start : Root} (members : List Root)
     (parentOf : Root → Root)
     -- The walk starts after a start block and lists its roots oldest first.
     --
@@ -241,7 +241,7 @@ theorem walk_covers_direct
     -- The first member's parent is the start.
     (parents : ∀ i (h : i < members.length), parentOf members[i] =
       if _ : i = 0 then start else members[i - 1]'(by omega))
-    (startCovers : HonestHeadsCover x start first (last + 1))
+    (startCovers : HonestHeadsCover x GST ΔW start first (last + 1))
     -- The step covers a member up to one more time, from its parent's coverage up to that time.
     --
     -- It may also read the coverage of every member before that time.
@@ -249,15 +249,15 @@ theorem walk_covers_direct
     -- The step may fail with an alternative `P` instead.
     --
     -- The result then holds `P`.
-    (step : ∀ T, T ≤ last → (∀ m ∈ members, HonestHeadsCover x m first T) →
-      ∀ m ∈ members, HonestHeadsCover x (parentOf m) first (T + 1) →
-        HonestHeadsCover x m first (T + 1) ∨ P) :
-    (∀ m ∈ members, HonestHeadsCover x m first (last + 1)) ∨ P := by
+    (step : ∀ T, T ≤ last → (∀ m ∈ members, HonestHeadsCover x GST ΔW m first T) →
+      ∀ m ∈ members, HonestHeadsCover x GST ΔW (parentOf m) first (T + 1) →
+        HonestHeadsCover x GST ΔW m first (T + 1) ∨ P) :
+    (∀ m ∈ members, HonestHeadsCover x GST ΔW m first (last + 1)) ∨ P := by
   by_cases alternative : P
   · exact Or.inr alternative
   refine Or.inl ?_
   -- Every member is covered up to each time up to `last + 1`, by induction on the time.
-  have upTo : ∀ T, T ≤ last + 1 → ∀ m ∈ members, HonestHeadsCover x m first T := by
+  have upTo : ∀ T, T ≤ last + 1 → ∀ m ∈ members, HonestHeadsCover x GST ΔW m first T := by
     intro T
     induction T with
     | zero =>
@@ -269,12 +269,12 @@ theorem walk_covers_direct
       have before := ih (Nat.le_of_succ_le within)
       -- At this time, each member is covered, by induction on its position.
       have atIndex : ∀ i (h : i < members.length),
-          HonestHeadsCover x members[i] first (T + 1) := by
+          HonestHeadsCover x GST ΔW members[i] first (T + 1) := by
         intro i
         induction i using Nat.strong_induction_on with
         | _ i ihIndex =>
         intro h
-        have parentCovers : HonestHeadsCover x (parentOf members[i]) first (T + 1) := by
+        have parentCovers : HonestHeadsCover x GST ΔW (parentOf members[i]) first (T + 1) := by
           rw [parents i h]
           split
           · exact honestHeadsCover_mono_direct startCovers le_rfl within

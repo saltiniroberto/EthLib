@@ -53,11 +53,11 @@ private theorem anchor_facts_direct
     (ctx : StepCtx x pre Δ ΔW ΔR limit horizon anchorEpoch u events firstSlot) :
     ∀ n ∈ events, ∀ ln tn, (x.cfg n).nodes u = some ln → (x.cfg n).clock u = some tn →
       tn ≤ limit →
-      CallInvariant x 0 limit anchor.finalizedCheckpoint.root u n
+      CallInvariant x 0 ΔW 0 limit anchor.finalizedCheckpoint.root u n
         anchor.finalizedCheckpoint.root ∧
-      HonestHeadsCover x anchor.finalizedCheckpoint.root tn (limit + 1) := by
+      HonestHeadsCover x 0 ΔW anchor.finalizedCheckpoint.root tn (limit + 1) := by
   intro n member ln tn known clock _
-  have from_ (t : ℕ) : HonestHeadsCover x anchor.finalizedCheckpoint.root t (limit + 1) :=
+  have from_ (t : ℕ) : HonestHeadsCover x 0 ΔW anchor.finalizedCheckpoint.root t (limit + 1) :=
     honestHeadsCover_mono_direct
       (anchor_cover_direct ctx.anchored ctx.anchorSlot ctx.anchorBoundary ctx.absent)
       (Nat.zero_le t) le_rfl
@@ -163,9 +163,9 @@ private theorem carried_facts_direct
     (nBound : tn ≤ limit)
     (earlier : ∀ i' < i, ∀ n' fcr' after',
       CallAt x u optimistic events (getFastConfirmationStore anchor) i' n' fcr' after' →
-      CallInvariant x 0 limit anchor.finalizedCheckpoint.root u n' after'.confirmedRoot) :
-    CallInvariant x 0 limit anchor.finalizedCheckpoint.root u n fcr.confirmedRoot ∧
-      HonestHeadsCover x fcr.confirmedRoot tn (limit + 1) := by
+      CallInvariant x 0 ΔW 0 limit anchor.finalizedCheckpoint.root u n' after'.confirmedRoot) :
+    CallInvariant x 0 ΔW 0 limit anchor.finalizedCheckpoint.root u n fcr.confirmedRoot ∧
+      HonestHeadsCover x 0 ΔW fcr.confirmedRoot tn (limit + 1) := by
   cases i with
   | zero =>
     obtain ⟨rfl, -⟩ := call_zero_direct ctx.long calls
@@ -184,7 +184,7 @@ private theorem carried_facts_direct
       simp only [UInt64.toNat_one]
       omega, by simp only [UInt64.toNat_one]; omega⟩
     have inv := earlier j (Nat.lt_succ_self j) m before fcr previous lm knownM
-    have cover : HonestHeadsCover x fcr.confirmedRoot begin.toNat (limit + 1) :=
+    have cover : HonestHeadsCover x 0 ΔW fcr.confirmedRoot begin.toNat (limit + 1) :=
       inv.1 oldSlot slot begin oldSlotOk nextOk beginOk
     have mBound : tm ≤ limit :=
       (own_clock_mono x clockM clock eventLt.le).trans nBound
@@ -196,7 +196,7 @@ private theorem carried_facts_direct
         ln.st.state.getCurrentSlot config = .ok readSlot →
         addChecked readSlot 1 = .ok next →
         computeTimeAtSlotMs config genesisTimeMs next = .ok following →
-        HonestHeadsCover x fcr.confirmedRoot following.toNat (limit + 1) := by
+        HonestHeadsCover x 0 ΔW fcr.confirmedRoot following.toNat (limit + 1) := by
       intro readSlot next following readSlotOk readNextOk followingOk
       obtain rfl : readSlot = slot := Except.ok.inj (readSlotOk.symm.trans slotOk)
       obtain ⟨due, dueOk⟩ := ctx.fits.1
@@ -345,9 +345,9 @@ theorem walk_inputs_direct
     (confirmedAll : ∀ member ∈ chain ++ [after.confirmedRoot],
       ln.st.state.isOneConfirmed config (optimistic n) head.root source
         (ln.st.state.tallyVotes source) member = .ok true)
-    (obligations : CallObligations x 0 limit u optimistic n fcr after)
-    (startInv : CallInvariant x 0 limit anchor.finalizedCheckpoint.root u n start) :
-    CallCheckpointInputs x 0 anchor.finalizedCheckpoint.root u n after head start
+    (obligations : CallObligations x ΔW 0 limit u optimistic n fcr after)
+    (startInv : CallInvariant x 0 ΔW 0 limit anchor.finalizedCheckpoint.root u n start) :
+    CallCheckpointInputs x 0 ΔW 0 anchor.finalizedCheckpoint.root u n after head start
       after.confirmedRoot limit := by
   intro l t known' clock'
   obtain rfl : ln = l := Option.some.inj (known.symm.trans known')
@@ -366,10 +366,33 @@ theorem walk_inputs_direct
   · -- The call's count bounds give its reserved count off the epoch's first slot.
     --
     -- The count bounds give the honest count, over the window of the call's epoch.
-    intro slot' epochStart startTime slotOk' inside epochStartOk startTimeOk ln' known''
-      pulled anc fin target pulledOk targetOk ancOk finOk finAnchor
-    obtain rfl : ln = ln' := Option.some.inj (known.symm.trans known'')
+    intro slot' epochStart startTime slotOk' inside epochStartOk startTimeOk
     obtain rfl : slot = slot' := Except.ok.inj (slotOk.symm.trans slotOk')
+    -- The window's start is after the anchor block's slot start, at least `ΔW` after time 0.
+    have room : ΔW ≤ startTime.toNat := by
+      obtain ⟨anchorTime, anchorTimeOk, anchorRoom, -⟩ := ctx.signedAll
+      have epochLt :
+          (getCurrentEpoch anchorState).toNat < (computeEpochAtSlot preset slot).toNat := by
+        have mono : (computeEpochAtSlot preset firstSlot).toNat ≤
+            (computeEpochAtSlot preset slot).toNat := by
+          simp only [computeEpochAtSlot, UInt64.toNat_div]
+          exact Nat.div_le_div_right (by omega)
+        have := UInt64.lt_iff_toNat_lt.mp ctx.anchorEpochBefore
+        omega
+      have anchorLe : anchorBlock.slot ≤ epochStart := UInt64.le_iff_toNat_le.mpr (by
+        have startNat := (computeStartSlotAtEpoch_ok_iff.mp epochStartOk).2
+        rw [getCurrentEpoch_toNat, ← ctx.anchorSlot] at epochLt
+        have := Nat.lt_mul_of_div_lt epochLt ctx.positive
+        omega)
+      obtain ⟨anchorTime', anchorTimeOk', -, anchorLeStart⟩ :=
+        exists_timeAtSlotMs_of_le anchorLe startTimeOk
+      rw [anchorTimeOk, Except.ok.injEq] at anchorTimeOk'
+      subst anchorTime'
+      have := UInt64.le_iff_toNat_le.mp anchorLeStart
+      omega
+    refine ⟨by simpa using room, ?_⟩
+    intro ln' known'' pulled anc fin target pulledOk targetOk ancOk finOk finAnchor
+    obtain rfl : ln = ln' := Option.some.inj (known.symm.trans known'')
     have bounds := (obligations ln known head slot start source chain later headOk slotOk
       selects sourceOk walked).1 slot pulled anc fin target epochStart startTime slotOk inside
       epochStartOk startTimeOk pulledOk targetOk ancOk finOk finAnchor
@@ -380,7 +403,8 @@ theorem walk_inputs_direct
     exact honestTargetVotes_of_byzantineStakeAtMost_direct x unforgeable noCut ctx.hclock
       ctx.hacts ctx.anchored (UInt64.le_of_eq ctx.anchorSlot) ctx.sound ctx.maxAligned ctx.slots
       ctx.minLookahead maxLookahead (by have := ctx.ring; omega) ctx.stale ctx.increment callTick
-      known clock nBound (startLe.trans nBound) nBound ⟨head, headOk, rfl⟩ bounds
+      known clock nBound ((Nat.sub_le _ _).trans (startLe.trans nBound)) nBound ⟨head, headOk, rfl⟩
+      bounds
   · -- The start's checked target is covered up to `limit + 1`, so up to the next instant.
     intro epoch currentOk startOk ln' known''
     obtain ⟨k, before, origin, tk, clockK, rootOk, originOk, below, checkedOrigin, cover⟩ :=
@@ -430,11 +454,11 @@ theorem walk_invariant_direct
     (confirmedAll : ∀ member ∈ chain ++ [after.confirmedRoot],
       ln.st.state.isOneConfirmed config (optimistic n) head.root source
         (ln.st.state.tallyVotes source) member = .ok true)
-    (startInv : CallInvariant x 0 limit anchor.finalizedCheckpoint.root u n start)
-    (inputs : CallCheckpointInputs x 0 anchor.finalizedCheckpoint.root u n after head
+    (startInv : CallInvariant x 0 ΔW 0 limit anchor.finalizedCheckpoint.root u n start)
+    (inputs : CallCheckpointInputs x 0 ΔW 0 anchor.finalizedCheckpoint.root u n after head
       start after.confirmedRoot limit)
-    (rootCovers : HonestHeadsCover x after.confirmedRoot tn (limit + 1)) :
-    CallInvariant x 0 limit anchor.finalizedCheckpoint.root u n after.confirmedRoot := by
+    (rootCovers : HonestHeadsCover x 0 ΔW after.confirmedRoot tn (limit + 1)) :
+    CallInvariant x 0 ΔW 0 limit anchor.finalizedCheckpoint.root u n after.confirmedRoot := by
   intro l known'
   obtain rfl : ln = l := Option.some.inj (known.symm.trans known')
   have startInv := startInv ln known
@@ -745,7 +769,7 @@ theorem walk_holds_direct
     (confirmedAll : ∀ member ∈ chain ++ [after.confirmedRoot],
       ln.st.state.isOneConfirmed config (optimistic n) head.root source
         (ln.st.state.tallyVotes source) member = .ok true)
-    (obligations : CallObligations x 0 limit u optimistic n fcr after) :
+    (obligations : CallObligations x ΔW 0 limit u optimistic n fcr after) :
     HonestHoldsFrom x 0 ΔW after.confirmedRoot tn limit ∨ Bad x pre limit := by
   have rootMem : after.confirmedRoot ∈ chain ++ [after.confirmedRoot] := by simp
   have rootWalked : after.confirmedRoot ∈ chain ++ after.confirmedRoot :: later := by simp

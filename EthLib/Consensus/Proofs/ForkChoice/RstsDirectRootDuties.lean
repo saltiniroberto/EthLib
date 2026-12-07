@@ -4,6 +4,7 @@ public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectPins
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectConsistency
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectViews
 import all EthLib.Consensus.Proofs.ForkChoice.RstsDirectConsistency
+import all EthLib.Consensus.Proofs.ForkChoice.RstsDirectMiddle
 
 /-!
 # Proofs: the duties of a call's counted voters and the votes they sign, on rsts runs
@@ -138,7 +139,7 @@ private theorem signs_of_duty_direct
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
     (hclock : Framework.RealStsMulticastMultisetLog.ClockAtTime x.toObservedRun)
     (hacts : Framework.RealStsMulticastMultisetLog.ActsWithinSkew 0 x.toObservedRun)
-    {Δ time : ℕ}
+    {Δ ΔW time : ℕ}
     (anchored : getForkchoiceStore config anchorState anchorBlock = .ok anchor)
     (anchorSlot : anchorBlock.slot = anchorState.slot)
     (anchorAtBoundary : isStartSlotAtEpoch preset anchorBlock.slot = .ok true)
@@ -164,14 +165,21 @@ private theorem signs_of_duty_direct
     {current : Slot} {callBegin : UInt64}
     (callBeginOk : computeTimeAtSlotMs config genesisTimeMs current = .ok callBegin)
     (atCall : tu = callBegin.toNat)
-    (covers : HonestHeadsCover x origin tu begin.toNat)
+    (covers : HonestHeadsCover x 0 ΔW origin tu begin.toNat)
     {v : ValidatorIndex} {slot : Slot} {index : CommitteeIndex}
     (after : current ≤ slot) (high : slot < boundary)
     (slotEpoch : computeEpochAtSlot preset slot = target.epoch)
     (duty : assignment.committee v slot = some index)
     (up : ∀ deadline, IsAttestationDeadline fork config genesisTimeMs slot deadline →
       ∃ i, (x.cfg i).clock v = some deadline ∧ (x.cfg i).nodes v ≠ none ∧
-        v ∉ (x.cfg i).crashed) :
+        v ∉ (x.cfg i).crashed)
+    -- The voter's restarts are long enough before its votes with a reading in the window.
+    (voterRestarts : ∀ n slot committeeIndex t l attestation indexed,
+      VoteAt x v slot committeeIndex t n l attestation indexed → tu ≤ t → t < begin.toNat →
+      ∀ m < n, x.lbl m = .tick v → (∀ j, m < j → j < n → x.lbl j ≠ .tick v) →
+        ∀ lm : Framework.RealStsMulticastMultisetLog.Local _ _ _,
+          (x.cfg (m + 1)).nodes v = some lm → (x.cfg (m + 1)).clock v = some t →
+          lm.st.state = l.st.state → lm.st.view ⊆ l.st.view → RestartsBefore x 0 ΔW m v) :
     SignsTarget x v target ((begin.toNat - 1 : ℕ) : ℝ) := by
   obtain ⟨due, dueOk⟩ := fits.1
   have highNat := UInt64.lt_iff_toNat_lt.mp high
@@ -207,7 +215,8 @@ private theorem signs_of_duty_direct
     (nonzero v k l _ vote.known vote.atTime kBound)
   -- At the duty the voter's head descends from the origin.
   have descendsV := covers _ (by omega) (by omega) v k l _ hv vote.known vote.atTime rfl
-    vote.upToDate hvOk
+    (voterRestarts k slot index _ l attestation indexed vote (by omega) (by omega)) vote.upToDate
+    hvOk
   rw [Store.isAncestor_getHead_root hvOk] at descendsV
   obtain ⟨originBlockV, originKnownV⟩ := Store.held_of_isAncestor descendsV
   have sameBlock := agree v u k n l lu _ tu vote.known vote.atTime kBound callerKnown callerClock
@@ -277,7 +286,7 @@ theorem honestTargetVotes_signed_of_checked_direct
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
     (hclock : Framework.RealStsMulticastMultisetLog.ClockAtTime x.toObservedRun)
     (hacts : Framework.RealStsMulticastMultisetLog.ActsWithinSkew 0 x.toObservedRun)
-    {Δ time margin : ℕ} (slots : 0 < config.SLOT_DURATION_MS)
+    {Δ ΔW time margin : ℕ} (slots : 0 < config.SLOT_DURATION_MS)
     (retained : preset.MIN_SEED_LOOKAHEAD.toNat + 2 < preset.EPOCHS_PER_HISTORICAL_VECTOR.toNat)
     (registries : .glamsterdam ≤ fork → ∀ w k l t, (x.cfg k).nodes w = some l →
       (x.cfg k).clock w = some t → t ≤ time → HeldRegistriesWithinLimit l.st.state)
@@ -300,8 +309,8 @@ theorem honestTargetVotes_signed_of_checked_direct
     (headOk : lu.st.state.getHead config = .ok head)
     (justified : lu.st.state.willCurrentTargetBeJustified config head.root = .ok true)
     {windowFirst windowLast : ℕ}
-    (count : HonestTargetVotes x windowFirst windowLast margin u n head.root)
-    (ordered : windowFirst ≤ windowLast)
+    (count : HonestTargetVotes x (windowFirst - ΔW) windowLast margin u n head.root)
+    (ordered : windowFirst ≤ windowLast) (order : windowFirst ≤ tu) (room : ΔW ≤ windowFirst)
     (targetOk : lu.st.state.getCurrentTarget config head.root = .ok target)
     (originEpochOk : lu.st.state.getBlockEpoch origin = .ok target.epoch)
     (descends : lu.st.state.isAncestor ⟨head.root, .pending⟩ ⟨origin, .pending⟩ = .ok true)
@@ -309,11 +318,13 @@ theorem honestTargetVotes_signed_of_checked_direct
     (firstOk : computeStartSlotAtEpoch preset nextEpoch = .ok first)
     (beginOk : computeTimeAtSlotMs config genesisTimeMs first = .ok begin)
     (bounded : begin.toNat ≤ time) (horizon : begin.toNat ≤ windowLast)
-    (covers : HonestHeadsCover x origin tu (begin.toNat + 1))
+    (covers : HonestHeadsCover x 0 ΔW origin tu (begin.toNat + 1))
     (rolloverUp : ∃ i, (x.cfg i).clock u = some begin.toNat ∧ (x.cfg i).nodes u ≠ none ∧
       u ∉ (x.cfg i).crashed)
+    (rolloverRestarts : ∀ m, x.lbl m = .tick u → (x.cfg (m + 1)).clock u = some begin.toNat →
+      RestartsBefore x 0 ΔW m u)
     (rollover : CallerHeadAt x u begin.toNat)
-    (dutiesUp : ∀ v ∈ UpHonest x windowFirst windowLast, ∀ slot index deadline,
+    (dutiesUp : ∀ v ∈ UpHonest x (windowFirst - ΔW) windowLast, ∀ slot index deadline,
       assignment.committee v slot = some index →
       IsAttestationDeadline fork config genesisTimeMs slot deadline →
       computeEpochAtSlot preset slot = target.epoch →
@@ -323,7 +334,7 @@ theorem honestTargetVotes_signed_of_checked_direct
       lu.st.state.getPulledUpHeadState config head.root = .ok state ∧
       getTotalActiveBalance state = .ok total ∧
       2 * total.toNat + margin ≤ 3 * stake (fun v => balanceAt state v.toNat) voters ∧
-      ∀ v ∈ voters, v ∈ UpHonest x windowFirst windowLast ∧ v ∈ activeVoters state ∧
+      ∀ v ∈ voters, v ∈ UpHonest x (windowFirst - ΔW) windowLast ∧ v ∈ activeVoters state ∧
         SignsTarget x v target ((begin.toNat - 1 : ℕ) : ℝ)) ∨
       HonestCollision x time := by
   rcases blocksAgree_or_collision_direct x time with agree | collision
@@ -394,7 +405,8 @@ theorem honestTargetVotes_signed_of_checked_direct
     rolloverClock callSlotOk callBeginOk atCall upToDate beginOk rfl readyK
   have nBound : tu ≤ time := by omega
   have hdDescends := covers begin.toNat (by omega) (by omega) u (k + 1) lk begin.toNat hd
-    rolloverKnown rolloverClock rfl readyK hdOk
+    rolloverKnown rolloverClock rfl
+    (fun m _ mTick _ _ _ mClock _ _ => rolloverRestarts m mTick mClock) readyK hdOk
   refine ⟨state, total, voters, stateOk, totalOk, bound, fun v member => ⟨(members v member).1,
     (members v member).2.1, ?_⟩⟩
   obtain ⟨honest, active, signed | unseen⟩ := members v member
@@ -403,14 +415,15 @@ theorem honestTargetVotes_signed_of_checked_direct
     have callStamp := (tick_at_real_time x hclock hacts callerClock callTick).2
     refine ⟨j, before.trans (callStamp.trans ?_), rest⟩
     exact_mod_cast (show tu ≤ begin.toNat - 1 by omega)
-  · have honestN : v ∉ (x.cfg n).adv := UpHonest.not_adv honest ordered callTime
+  · have orderedMoved : windowFirst - ΔW ≤ windowLast := (Nat.sub_le _ _).trans ordered
+    have honestN : v ∉ (x.cfg n).adv := UpHonest.not_adv honest orderedMoved callTime
     obtain ⟨dutySlot, index, low, high, duty⟩ := duty_of_active_direct x hclock hacts anchored
       anchorSlot positive registries retained windows fit callerKnown rolloverTick
       rolloverKnown rolloverClock bounded
       (agree u u n (k + 1) lu lk tu begin.toNat callerKnown callerClock nBound rolloverKnown
         rolloverClock bounded)
       originKnown originEpoch nextOk epochStartOk firstOk lastOk stateOk epochOk descends hdOk
-      slotK hdDescends honest ordered horizon active
+      slotK hdDescends honest orderedMoved horizon active
     have after := duty_after_call_direct x anchored positive retained windows callerKnown
       callerClock nBound headOk callSlotOk (slotEpoch ▸ epochStartOk) lastCallOk participantsOk
       honestN unseen (by rw [← slotEpoch] at epochStartOk; exact low) duty
@@ -434,5 +447,9 @@ theorem honestTargetVotes_signed_of_checked_direct
       (fun t low high => covers t low (by omega)) after highLt dutyEpoch duty
       (fun deadline deadlineOk => dutiesUp v honest dutySlot index deadline duty deadlineOk
         dutyEpoch)
+      -- The voter is in the moved count, so it restarted long before its votes after the call.
+      (fun k s ci t l a ix vote low high =>
+        voterRestarts_of_upHonest x hclock hacts room honest k s ci t l a ix vote (order.trans low)
+          (Nat.lt_of_lt_of_le high horizon))
 
 end EthLib.Consensus.Models.Network.Direct

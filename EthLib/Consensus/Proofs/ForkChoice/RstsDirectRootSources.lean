@@ -5,6 +5,7 @@ public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectLateRoots
 import all EthLib.Consensus.Proofs.ForkChoice.RstsDirectRootDuties
 import all EthLib.Consensus.Proofs.ForkChoice.RstsDirectLateRoots
 import all EthLib.Consensus.Proofs.ForkChoice.RstsDirectConsistency
+import all EthLib.Consensus.Proofs.ForkChoice.RstsDirectMiddle
 import all EthLib.Consensus.Proofs.ForkChoice.FastConfirmation.RootViability
 
 /-!
@@ -41,7 +42,7 @@ private theorem honestTargetVotes_signed_before_direct
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
     (hclock : Framework.RealStsMulticastMultisetLog.ClockAtTime x.toObservedRun)
     (hacts : Framework.RealStsMulticastMultisetLog.ActsWithinSkew 0 x.toObservedRun)
-    {Δ time margin : ℕ} (slots : 0 < config.SLOT_DURATION_MS)
+    {Δ ΔW time margin : ℕ} (slots : 0 < config.SLOT_DURATION_MS)
     (retained : preset.MIN_SEED_LOOKAHEAD.toNat + 2 < preset.EPOCHS_PER_HISTORICAL_VECTOR.toNat)
     (registries : .glamsterdam ≤ fork → ∀ w k l t, (x.cfg k).nodes w = some l →
       (x.cfg k).clock w = some t → t ≤ time → HeldRegistriesWithinLimit l.st.state)
@@ -64,8 +65,8 @@ private theorem honestTargetVotes_signed_before_direct
     (headOk : lu.st.state.getHead config = .ok head)
     (justified : lu.st.state.willCurrentTargetBeJustified config head.root = .ok true)
     {windowFirst windowLast : ℕ}
-    (count : HonestTargetVotes x windowFirst windowLast margin u n head.root)
-    (ordered : windowFirst ≤ windowLast)
+    (count : HonestTargetVotes x (windowFirst - ΔW) windowLast margin u n head.root)
+    (ordered : windowFirst ≤ windowLast) (order : windowFirst ≤ tu) (room : ΔW ≤ windowFirst)
     (targetOk : lu.st.state.getCurrentTarget config head.root = .ok target)
     (originEpochOk : lu.st.state.getBlockEpoch origin = .ok target.epoch)
     (descends : lu.st.state.isAncestor ⟨head.root, .pending⟩ ⟨origin, .pending⟩ = .ok true)
@@ -74,11 +75,13 @@ private theorem honestTargetVotes_signed_before_direct
     (beginOk : computeTimeAtSlotMs config genesisTimeMs first = .ok begin)
     (bounded : begin.toNat ≤ time) (horizon : begin.toNat ≤ windowLast)
     {s : ℕ} (callStamp : x.stamp n ≤ (s : ℝ)) (sBefore : s < begin.toNat)
-    (covers : HonestHeadsCover x origin tu (begin.toNat + 1))
+    (covers : HonestHeadsCover x 0 ΔW origin tu (begin.toNat + 1))
     (rolloverUp : ∃ i, (x.cfg i).clock u = some begin.toNat ∧ (x.cfg i).nodes u ≠ none ∧
       u ∉ (x.cfg i).crashed)
+    (rolloverRestarts : ∀ m, x.lbl m = .tick u → (x.cfg (m + 1)).clock u = some begin.toNat →
+      RestartsBefore x 0 ΔW m u)
     (rollover : CallerHeadAt x u begin.toNat)
-    (dutiesUp : ∀ v ∈ UpHonest x windowFirst windowLast, ∀ slot index deadline,
+    (dutiesUp : ∀ v ∈ UpHonest x (windowFirst - ΔW) windowLast, ∀ slot index deadline,
       assignment.committee v slot = some index →
       IsAttestationDeadline fork config genesisTimeMs slot deadline →
       computeEpochAtSlot preset slot = target.epoch →
@@ -88,7 +91,7 @@ private theorem honestTargetVotes_signed_before_direct
       lu.st.state.getPulledUpHeadState config head.root = .ok state ∧
       getTotalActiveBalance state = .ok total ∧
       2 * total.toNat + margin ≤ 3 * stake (fun v => balanceAt state v.toNat) voters ∧
-      ∀ v ∈ voters, v ∈ UpHonest x windowFirst windowLast ∧ v ∈ activeVoters state ∧
+      ∀ v ∈ voters, v ∈ UpHonest x (windowFirst - ΔW) windowLast ∧ v ∈ activeVoters state ∧
         SignsTarget x v target ((begin.toNat - 1 : ℕ) : ℝ)) ∨
       HonestCollision x time := by
   rcases blocksAgree_or_collision_direct x time with agree | collision
@@ -158,7 +161,8 @@ private theorem honestTargetVotes_signed_before_direct
     rolloverClock callSlotOk callBeginOk atCall upToDate beginOk rfl readyK
   have nBound : tu ≤ time := by omega
   have hdDescends := covers begin.toNat (by omega) (by omega) u (k + 1) lk begin.toNat hd
-    rolloverKnown rolloverClock rfl readyK hdOk
+    rolloverKnown rolloverClock rfl
+    (fun m _ mTick _ _ _ mClock _ _ => rolloverRestarts m mTick mClock) readyK hdOk
   refine ⟨state, total, voters, stateOk, totalOk, bound, fun v member => ⟨(members v member).1,
     (members v member).2.1, ?_⟩⟩
   obtain ⟨honest, active, signed | unseen⟩ := members v member
@@ -166,14 +170,15 @@ private theorem honestTargetVotes_signed_before_direct
     obtain ⟨j, before, rest⟩ := signed
     refine ⟨j, before.trans (callStamp.trans ?_), rest⟩
     exact_mod_cast (show s ≤ begin.toNat - 1 by omega)
-  · have honestN : v ∉ (x.cfg n).adv := UpHonest.not_adv honest ordered callTime
+  · have orderedMoved : windowFirst - ΔW ≤ windowLast := (Nat.sub_le _ _).trans ordered
+    have honestN : v ∉ (x.cfg n).adv := UpHonest.not_adv honest orderedMoved callTime
     obtain ⟨dutySlot, index, low, high, duty⟩ := duty_of_active_direct x hclock hacts anchored
       anchorSlot positive registries retained windows fit callerKnown rolloverTick
       rolloverKnown rolloverClock bounded
       (agree u u n (k + 1) lu lk tu begin.toNat callerKnown callerClock nBound rolloverKnown
         rolloverClock bounded)
       originKnown originEpoch nextOk epochStartOk firstOk lastOk stateOk epochOk descends hdOk
-      slotK hdDescends honest ordered horizon active
+      slotK hdDescends honest orderedMoved horizon active
     have after := duty_after_call_direct x anchored positive retained windows callerKnown
       callerClock nBound headOk callSlotOk (slotEpoch ▸ epochStartOk) lastCallOk participantsOk
       honestN unseen (by rw [← slotEpoch] at epochStartOk; exact low) duty
@@ -197,6 +202,10 @@ private theorem honestTargetVotes_signed_before_direct
       (fun t low high => covers t low (by omega)) after highLt dutyEpoch duty
       (fun deadline deadlineOk => dutiesUp v honest dutySlot index deadline duty deadlineOk
         dutyEpoch)
+      -- The voter is in the moved count, so it restarted long before its votes after the call.
+      (fun k s ci t l a ix vote low high =>
+        voterRestarts_of_upHonest x hclock hacts room honest k s ci t l a ix vote (order.trans low)
+          (Nat.lt_of_lt_of_le high horizon))
 
 
 /-! ## A late receiver of a root of the call's epoch -/
@@ -214,7 +223,7 @@ private theorem late_current_receiver_source_direct
       anchor))
     (unforgeable : UnforgeableOnRun x) (noCut : NoCrashDuring x.toObservedRun)
     (hclock : ClockAtTime x.toObservedRun) (hacts : ActsWithinSkew 0 x.toObservedRun)
-    {Δ time T : ℕ} {anchorEpoch horizon : Epoch} {margin : ℕ}
+    {Δ ΔW time T : ℕ} {anchorEpoch horizon : Epoch} {margin : ℕ}
     (slots : 0 < config.SLOT_DURATION_MS) (positive : 0 < preset.SLOTS_PER_EPOCH.toNat)
     (registries : .glamsterdam ≤ fork → HonestRegistriesWithinLimit x time)
     (fits : DelayFits fork config genesisTimeMs Δ) (prompt : Prompt x time)
@@ -233,13 +242,17 @@ private theorem late_current_receiver_source_direct
       la.st.state.blocks[r]? = some left → lb.st.state.blocks[r]? = some right → left = right)
     (selected : SelectedCheckpointsAgree x horizon time)
     (pinned : JustifiedPinned x anchorEpoch margin 0 time)
-    (signed : JustifiedHonestlySigned x anchorEpoch 0 time)
+    {anchorTime : UInt64}
+    (anchorTimeOk : computeTimeAtSlotMs config genesisTimeMs anchorBlock.slot = .ok anchorTime)
+    (anchorRoom : ΔW ≤ anchorTime.toNat)
+    (signed : JustifiedHonestlySigned x anchorEpoch (anchorTime.toNat - ΔW) 0 time)
     (drift : QuorumDriftWithin x horizon time) (unslashed : HonestCountedStatesUnslashed x time)
     (anchorGenesis : secondsToMilliseconds anchorState.genesisTime = genesisTimeMs)
-    (included : TargetIncluded x time)
+    (included : TargetIncluded x 0 ΔW time)
     {u : ValidatorIndex} {n : ℕ} (callTick : x.lbl n = .tick u) {lu : Local _ _ _}
     (callerKnown : (x.cfg n).nodes u = some lu) {tu : ℕ}
     (callerClock : (x.cfg n).clock u = some tu)
+    (callerRestarts : RestartsBefore x 0 ΔW n u)
     (upToDate : UpToDate config checks sources tu lu.st.view lu.st.state)
     (atSlot : ∃ slot begin, lu.st.state.getCurrentSlot config = .ok slot ∧
       computeTimeAtSlotMs config genesisTimeMs slot = .ok begin ∧ tu = begin.toNat)
@@ -247,12 +260,12 @@ private theorem late_current_receiver_source_direct
     {chain later : List Root}
     (headOk : lu.st.state.getHead config = .ok head)
     (rollover : CallRolloverRead x u n head.root time)
-    (inputs : CallCheckpointInputs x margin anchor.finalizedCheckpoint.root u n fcr head
+    (inputs : CallCheckpointInputs x 0 ΔW margin anchor.finalizedCheckpoint.root u n fcr head
       start root time)
     (walk : lu.st.state.getAncestorRoots head.root start = .ok (chain ++ root :: later))
     (low : tu ≤ T) (high : T ≤ time)
-    (startCovers : HonestHeadsCover x start tu (time + 1))
-    (covers : HonestHeadsCover x root tu T) {w : ValidatorIndex} {k : ℕ}
+    (startCovers : HonestHeadsCover x 0 ΔW start tu (time + 1))
+    (covers : HonestHeadsCover x 0 ΔW root tu T) {w : ValidatorIndex} {k : ℕ}
     (receiverTick : x.lbl k = .tick w) {lw : Local _ _ _}
     (receiverKnown : (x.cfg (k + 1)).nodes w = some lw) {tw : ℕ}
     (receiverClock : (x.cfg (k + 1)).clock w = some tw) {nodes : List ForkChoiceNode}
@@ -276,12 +289,19 @@ private theorem late_current_receiver_source_direct
       computeTimeAtSlotMs config genesisTimeMs first = .ok begin →
       ∃ i, (x.cfg i).clock u = some begin.toNat ∧ (x.cfg i).nodes u ≠ none ∧
         u ∉ (x.cfg i).crashed)
+    -- The caller restarted long enough before each of its ticks reading that start.
+    (rolloverRestarts : ∀ epoch, lu.st.state.getCurrentStoreEpoch config = .ok epoch →
+      ∀ (next : Epoch) (first : Slot) (begin : UInt64), addChecked epoch 1 = .ok next →
+      computeStartSlotAtEpoch preset next = .ok first →
+      computeTimeAtSlotMs config genesisTimeMs first = .ok begin →
+      ∀ m, x.lbl m = .tick u → (x.cfg (m + 1)).clock u = some begin.toNat →
+        RestartsBefore x 0 ΔW m u)
     -- A validator up and honest from the call epoch's first slot is up at its duties there.
     (dutiesUp : ∀ epoch, lu.st.state.getCurrentStoreEpoch config = .ok epoch →
       ∀ (epochStart : Slot) (epochBegin : UInt64),
       computeStartSlotAtEpoch preset epoch = .ok epochStart →
       computeTimeAtSlotMs config genesisTimeMs epochStart = .ok epochBegin →
-      ∀ v ∈ UpHonest x epochBegin.toNat time, ∀ slot index deadline,
+      ∀ v ∈ UpHonest x (epochBegin.toNat - ΔW) time, ∀ slot index deadline,
       assignment.committee v slot = some index →
       IsAttestationDeadline fork config genesisTimeMs slot deadline →
       computeEpochAtSlot preset slot = epoch →
@@ -293,7 +313,8 @@ private theorem late_current_receiver_source_direct
     omega
   have justifiedLe := late_justified_le_root_direct x unforgeable noCut hclock hacts slots
     positive fits windows params ring anchorStore sound anchorSlot anchorBoundary anchorOk
-    inHorizon roots agree selected pinned signed callTick callerKnown callerClock atSlot headOk
+    inHorizon roots agree selected pinned anchorTimeOk anchorRoom signed callTick callerKnown
+    callerClock atSlot headOk
     inputs walk low high covers receiverTick receiverKnown receiverClock atTime ready tree descends
     strict rootFound currentOk isLate
   have forwardOf : ∀ v i (l : Local _ _ _), (x.cfg i).nodes v = some l →
@@ -414,10 +435,11 @@ private theorem late_current_receiver_source_direct
       (∀ (epochStart : Slot) (epochBegin : UInt64),
         computeStartSlotAtEpoch preset (computeEpochAtSlot preset callSlot) = .ok epochStart →
         computeTimeAtSlotMs config genesisTimeMs epochStart = .ok epochBegin →
-        ReservedTargetVotes x epochBegin.toNat time margin u q headQ.root) ∧
+        0 + ΔW ≤ epochBegin.toNat ∧
+          ReservedTargetVotes x (epochBegin.toNat - ΔW) time margin u q headQ.root) ∧
       lu.st.state.getBlockEpoch origin = .ok (computeEpochAtSlot preset callSlot) ∧
       lu.st.state.isAncestor ⟨root, .pending⟩ ⟨origin, .pending⟩ = .ok true ∧
-      HonestHeadsCover x origin tq (tu + 1) := by
+      HonestHeadsCover x 0 ΔW origin tq (tu + 1) := by
     rcases branches with old | currentBranch
     · exact absurd rfl old.2.1
     by_cases sameStart : startEpoch = computeEpochAtSlot preset callSlot
@@ -450,7 +472,8 @@ private theorem late_current_receiver_source_direct
       exact absurd after (UInt64.lt_irrefl _)
     obtain ⟨originBlock, originFoundN⟩ := heldOf startAbove
     have startHead := startCovers tu le_rfl (by omega) u n lu tu head callerKnown callerClock rfl
-      upToDate headOk
+      (formL_of_restartsBefore_at_call x hclock hacts callTick callerKnown callerClock
+        callerRestarts) upToDate headOk
     rw [Store.isAncestor_getHead_root headOk] at startHead
     obtain ⟨startBlock, startFound⟩ := heldOf startHead
     obtain ⟨rootRead, startRead, rootReadOk, startReadOk, slotLt⟩ :=
@@ -505,8 +528,9 @@ private theorem late_current_receiver_source_direct
   obtain ⟨fin, finRead, finAnchor, -⟩ :=
     Store.Reachable.finalizedState_of_blockState reachedQ sound anchorSlot params
       (roots u q lq tq knownQ clockQ qBound) ancStored
-  have count := countQ epochStart epochBegin epochStartOk epochBeginOk lq knownQ pulled anc fin
-    target pulledOk targetOk ancStored finRead finAnchor
+  obtain ⟨roomQ, reservedQ⟩ := countQ epochStart epochBegin epochStartOk epochBeginOk
+  have count := reservedQ lq knownQ pulled anc fin target pulledOk targetOk ancStored finRead
+    finAnchor
   -- The origin is the same block at the record's call, at the call and at the receiver.
   obtain ⟨originBlock, originHeldQ⟩ := heldOf originBelow
   have originHeldN := blocks_of_le_direct x qLe knownQ callerKnown originHeldQ
@@ -524,12 +548,13 @@ private theorem late_current_receiver_source_direct
   have sameOrigin := sameQK origin originBlock originBlockK originHeldQ originHeldK
   rw [← sameOrigin] at originHeldK
   -- The origin stays covered from the record's call through the next boundary.
-  have coverage : HonestHeadsCover x origin tq (begin.toNat + 1) := by
-    intro earlier lo hi a i l t hd known clock atI readyI hdOk
+  have coverage : HonestHeadsCover x 0 ΔW origin tq (begin.toNat + 1) := by
+    intro earlier lo hi a i l t hd known clock atI restartsI readyI hdOk
     by_cases early : earlier < tu + 1
-    · exact originCover earlier lo early a i l t hd known clock atI readyI hdOk
+    · exact originCover earlier lo early a i l t hd known clock atI restartsI readyI hdOk
     have iBound : t ≤ time := by omega
-    have aboveRoot := covers earlier (by omega) (by omega) a i l t hd known clock atI readyI hdOk
+    have aboveRoot := covers earlier (by omega) (by omega) a i l t hd known clock atI restartsI
+      readyI hdOk
     rw [Store.isAncestor_getHead_root hdOk] at aboveRoot ⊢
     obtain ⟨rootBlockI, rootHeldI⟩ := heldOf aboveRoot
     have copied := Store.isAncestor_of_same_blocks (forwardOf a i l known).reachable
@@ -552,14 +577,33 @@ private theorem late_current_receiver_source_direct
   -- The record's call is entered by the call's tick, at the real time of the call's reading.
   have callStamp : x.stamp q ≤ (tu : ℝ) :=
     (x.stamp_mono qLe).trans (tick_at_real_time x hclock hacts callerClock callTick).2
+  -- The count's window starts at the call epoch's first slot, by the record's call.
+  have order : epochBegin.toNat ≤ tq := by
+    obtain ⟨slotQ, beginQ, slotQOk, beginQOk, atQ⟩ := id atSlotQ
+    have slotQEpoch : computeEpochAtSlot preset slotQ = computeEpochAtSlot preset callSlot := by
+      simpa [Store.getCurrentStoreEpoch, slotQOk, bind, Except.bind, pure, Except.pure] using
+        epochQ
+    have startLe : epochStart ≤ slotQ := by
+      have startNat := (computeStartSlotAtEpoch_ok_iff.mp epochStartOk).2
+      apply UInt64.le_iff_toNat_le.mpr
+      rw [startNat, ← slotQEpoch, slotEpochNat]
+      exact Nat.div_mul_le_self _ _
+    obtain ⟨epochBegin', epochBeginOk', -, epochBeginLe'⟩ :=
+      exists_timeAtSlotMs_of_le startLe beginQOk
+    rw [epochBeginOk, Except.ok.injEq] at epochBeginOk'
+    subst epochBegin'
+    have := UInt64.le_iff_toNat_le.mp epochBeginLe'
+    omega
   -- The current-target step at the record's call names the honest voters of the target.
   obtain ⟨pulled', total, voters, pulledOk', totalOk, twoThirds, members⟩ :=
     (honestTargetVotes_signed_before_direct x hclock hacts slots (by omega)
       (fun gloas a i l t known clock le => (registries gloas a i l t known clock le).1) fits
       prompt votes windows fit roots anchorStore anchorSlot anchorBoundary knownQ clockQ readyQ
-      atSlotQ headQOk checkQ count ordered targetOk originEpochQ originBelow nextOk' boundaryOk
+      atSlotQ headQOk checkQ (windowFirst := epochBegin.toNat) count ordered order
+      (by simpa using roomQ) targetOk originEpochQ originBelow nextOk' boundaryOk
       beginOk beginLe beginLe callStamp tuBefore coverage
-      (rolloverUp _ epochOk next boundary begin nextOk boundaryOk beginOk) windowRead
+      (rolloverUp _ epochOk next boundary begin nextOk boundaryOk beginOk)
+      (rolloverRestarts _ epochOk next boundary begin nextOk boundaryOk beginOk) windowRead
       (fun v honest slot index deadline duty deadlineOk epochEq =>
         dutiesUp _ epochOk epochStart epochBegin epochStartOk epochBeginOk v honest slot index
           deadline duty deadlineOk (epochEq.trans targetEpoch))).resolve_right
@@ -581,7 +625,8 @@ private theorem late_current_receiver_source_direct
       pulled total target voters headQOk pulledOk targetOk totalOk (targetEpoch ▸ epochQ)
       (targetEpoch ▸ epochOk) (by omega) next boundary begin nextOk' boundaryOk beginOk
       epochStart epochBegin (targetEpoch ▸ epochStartOk) epochBeginOk
-      (fun v hv => ⟨(members v hv).1, (members v hv).2.2⟩) w (k + 1) lw tw
+      (fun v hv => ⟨UpHonest.mono (members v hv).1 (Nat.sub_le _ _) le_rfl, (members v hv).2.2⟩)
+      w (k + 1) lw tw
       (computeEpochAtSlot preset current) receiverKnown receiverClock receiverBound (by omega)
       ready receiverEpochOk (by omega) root target.epoch rootEpochK (UInt64.le_refl _) rootReadK
       (by rw [atTime]; exact covers)).resolve_right (not_honestCollision_of_agree_direct agree)
@@ -627,7 +672,7 @@ private theorem late_current_receiver_source_direct
     -- Each voter is up and honest through the receiver's step, at most the horizon.
     have clean : ∀ v ∈ voters, (slashedFlagAt W v.toNat).getD false = false := fun v member =>
       unslashed w (k + 1) lw tw W receiverKnown receiverClock receiverBound counted v
-        (UpHonest.not_adv (members v member).1 ordered receiverStamp)
+        (UpHonest.not_adv (members v member).1 ((Nat.sub_le _ _).trans ordered) receiverStamp)
     have checkRead := Store.getCheckpointBlock_of_shared_origin reachedQ reachedK anchorSlot
         sameQK targetRead
       originHeldQ originBelow originEpochNat (aboveOriginOf above)
@@ -704,10 +749,13 @@ private theorem receiver_source_above_root_direct
       la.st.state.blocks[r]? = some left → lb.st.state.blocks[r]? = some right → left = right)
     (selected : SelectedCheckpointsAgree x horizon time)
     (pinned : JustifiedPinned x anchorEpoch margin 0 time)
-    (signed : JustifiedHonestlySigned x anchorEpoch 0 time)
+    {anchorTime : UInt64}
+    (anchorTimeOk : computeTimeAtSlotMs config genesisTimeMs anchorBlock.slot = .ok anchorTime)
+    (anchorRoom : ΔW ≤ anchorTime.toNat)
+    (signed : JustifiedHonestlySigned x anchorEpoch (anchorTime.toNat - ΔW) 0 time)
     (drift : QuorumDriftWithin x horizon time) (unslashed : HonestCountedStatesUnslashed x time)
     (anchorGenesis : secondsToMilliseconds anchorState.genesisTime = genesisTimeMs)
-    (included : TargetIncluded x time)
+    (included : TargetIncluded x 0 ΔW time)
     (heldReads : ∀ a b i j la lb ta tb, (x.cfg i).nodes a = some la →
       (x.cfg i).clock a = some ta → ta ≤ time → (x.cfg j).nodes b = some lb →
       (x.cfg j).clock b = some tb → tb ≤ time → ∀ (r : Root) (st : BeaconState preset fork),
@@ -719,6 +767,7 @@ private theorem receiver_source_above_root_direct
     {u : ValidatorIndex} {n : ℕ} (callTick : x.lbl n = .tick u) {lu : Local _ _ _}
     (callerKnown : (x.cfg n).nodes u = some lu) {tu : ℕ}
     (callerClock : (x.cfg n).clock u = some tu)
+    (callerRestarts : RestartsBefore x 0 ΔW n u)
     (upToDate : UpToDate config checks sources tu lu.st.view lu.st.state)
     (atSlot : ∃ slot begin, lu.st.state.getCurrentSlot config = .ok slot ∧
       computeTimeAtSlotMs config genesisTimeMs slot = .ok begin ∧ tu = begin.toNat)
@@ -726,14 +775,14 @@ private theorem receiver_source_above_root_direct
     {chain later : List Root}
     (headOk : lu.st.state.getHead config = .ok head)
     (rollover : CallRolloverRead x u n head.root time)
-    (inputs : CallCheckpointInputs x margin anchor.finalizedCheckpoint.root u n fcr head
+    (inputs : CallCheckpointInputs x 0 ΔW margin anchor.finalizedCheckpoint.root u n fcr head
       start root time)
     (walk : lu.st.state.getAncestorRoots head.root start = .ok (chain ++ root :: later))
     (realized : AcceptedRealizedRecent lu.st.state (chain ++ [root]))
     (realizedHead : AcceptedRealizedHead lu.st.state config head.root (chain ++ [root]))
     (low : tu ≤ T) (high : T ≤ time)
-    (startCovers : HonestHeadsCover x start tu (time + 1))
-    (covers : HonestHeadsCover x root tu T) {w : ValidatorIndex} {k : ℕ}
+    (startCovers : HonestHeadsCover x 0 ΔW start tu (time + 1))
+    (covers : HonestHeadsCover x 0 ΔW root tu T) {w : ValidatorIndex} {k : ℕ}
     (receiverTick : x.lbl k = .tick w) (receiverRestarts : RestartsBefore x 0 ΔW k w)
     {lw : Local _ _ _}
     (receiverKnown : (x.cfg (k + 1)).nodes w = some lw) {tw : ℕ}
@@ -751,12 +800,19 @@ private theorem receiver_source_above_root_direct
       computeTimeAtSlotMs config genesisTimeMs first = .ok begin →
       ∃ i, (x.cfg i).clock u = some begin.toNat ∧ (x.cfg i).nodes u ≠ none ∧
         u ∉ (x.cfg i).crashed)
+    -- The caller restarted long enough before each of its ticks reading that start.
+    (rolloverRestarts : ∀ epoch, lu.st.state.getCurrentStoreEpoch config = .ok epoch →
+      ∀ (next : Epoch) (first : Slot) (begin : UInt64), addChecked epoch 1 = .ok next →
+      computeStartSlotAtEpoch preset next = .ok first →
+      computeTimeAtSlotMs config genesisTimeMs first = .ok begin →
+      ∀ m, x.lbl m = .tick u → (x.cfg (m + 1)).clock u = some begin.toNat →
+        RestartsBefore x 0 ΔW m u)
     -- A validator up and honest from the call epoch's first slot is up at its duties there.
     (dutiesUp : ∀ epoch, lu.st.state.getCurrentStoreEpoch config = .ok epoch →
       ∀ (epochStart : Slot) (epochBegin : UInt64),
       computeStartSlotAtEpoch preset epoch = .ok epochStart →
       computeTimeAtSlotMs config genesisTimeMs epochStart = .ok epochBegin →
-      ∀ v ∈ UpHonest x epochBegin.toNat time, ∀ slot index deadline,
+      ∀ v ∈ UpHonest x (epochBegin.toNat - ΔW) time, ∀ slot index deadline,
       assignment.committee v slot = some index →
       IsAttestationDeadline fork config genesisTimeMs slot deadline →
       computeEpochAtSlot preset slot = epoch →
@@ -792,7 +848,8 @@ private theorem receiver_source_above_root_direct
   rcases Nat.lt_or_eq_of_le below with lt | eq
   · exact late_previous_receiver_source_direct x unforgeable noCut hclock hacts pos delivery
       relays slots positive admitted fits windows params ring anchorStore sound anchorSlot
-      anchorBoundary anchorOk inHorizon roots anchorParent agree selected pinned signed
+      anchorBoundary anchorOk inHorizon roots anchorParent agree selected pinned anchorTimeOk
+      anchorRoom signed
       anchorGenesis heldReads callTick callerKnown callerClock atSlot headOk inputs walk realized
       realizedHead low high covers receiverTick receiverRestarts receiverKnown receiverClock
       atTime ready tree descends strict rootFound currentOk readSlotOk
@@ -800,12 +857,14 @@ private theorem receiver_source_above_root_direct
       isLate
   · exact late_current_receiver_source_direct x unforgeable noCut hclock hacts slots positive
       registries fits prompt votes windows fit params ring anchorStore sound anchorSlot
-      anchorBoundary anchorOk inHorizon roots agree selected pinned signed drift unslashed
-      anchorGenesis included callTick callerKnown callerClock upToDate atSlot headOk rollover
+      anchorBoundary anchorOk inHorizon roots agree selected pinned anchorTimeOk anchorRoom signed
+      drift unslashed
+      anchorGenesis included callTick callerKnown callerClock callerRestarts upToDate atSlot headOk
+      rollover
       inputs walk low high startCovers covers receiverTick receiverKnown receiverClock atTime
       ready tree descends strict rootFound currentOk readSlotOk
       (UInt64.toNat_inj.mp (by simpa only [computeEpochAtSlot, UInt64.toNat_div] using eq))
-      isLate rolloverUp dutiesUp
+      isLate rolloverUp rolloverRestarts dutiesUp
 
 open Framework.RealStsMulticastMultisetLog in
 /-- The root is in the receiver's filtered tree, given the finality reads of held states.
@@ -841,10 +900,13 @@ private theorem root_mem_filtered_of_reads_direct
       la.st.state.blocks[r]? = some left → lb.st.state.blocks[r]? = some right → left = right)
     (selected : SelectedCheckpointsAgree x horizon time)
     (pinned : JustifiedPinned x anchorEpoch margin 0 time)
-    (signed : JustifiedHonestlySigned x anchorEpoch 0 time)
+    {anchorTime : UInt64}
+    (anchorTimeOk : computeTimeAtSlotMs config genesisTimeMs anchorBlock.slot = .ok anchorTime)
+    (anchorRoom : ΔW ≤ anchorTime.toNat)
+    (signed : JustifiedHonestlySigned x anchorEpoch (anchorTime.toNat - ΔW) 0 time)
     (drift : QuorumDriftWithin x horizon time) (unslashed : HonestCountedStatesUnslashed x time)
     (anchorGenesis : secondsToMilliseconds anchorState.genesisTime = genesisTimeMs)
-    (included : TargetIncluded x time)
+    (included : TargetIncluded x 0 ΔW time)
     (heldReads : ∀ a b i j la lb ta tb, (x.cfg i).nodes a = some la →
       (x.cfg i).clock a = some ta → ta ≤ time → (x.cfg j).nodes b = some lb →
       (x.cfg j).clock b = some tb → tb ≤ time → ∀ (r : Root) (st : BeaconState preset fork),
@@ -856,6 +918,7 @@ private theorem root_mem_filtered_of_reads_direct
     {u : ValidatorIndex} {n : ℕ} (callTick : x.lbl n = .tick u) {lu : Local _ _ _}
     (callerKnown : (x.cfg n).nodes u = some lu) {tu : ℕ}
     (callerClock : (x.cfg n).clock u = some tu)
+    (callerRestarts : RestartsBefore x 0 ΔW n u)
     (upToDate : UpToDate config checks sources tu lu.st.view lu.st.state)
     (atSlot : ∃ slot begin, lu.st.state.getCurrentSlot config = .ok slot ∧
       computeTimeAtSlotMs config genesisTimeMs slot = .ok begin ∧ tu = begin.toNat)
@@ -863,14 +926,14 @@ private theorem root_mem_filtered_of_reads_direct
     {chain later : List Root}
     (headOk : lu.st.state.getHead config = .ok head)
     (rollover : CallRolloverRead x u n head.root time)
-    (inputs : CallCheckpointInputs x margin anchor.finalizedCheckpoint.root u n fcr head
+    (inputs : CallCheckpointInputs x 0 ΔW margin anchor.finalizedCheckpoint.root u n fcr head
       start root time)
     (walk : lu.st.state.getAncestorRoots head.root start = .ok (chain ++ root :: later))
     (realized : AcceptedRealizedRecent lu.st.state (chain ++ [root]))
     (realizedHead : AcceptedRealizedHead lu.st.state config head.root (chain ++ [root]))
     (low : tu ≤ T) (high : T ≤ time)
-    (startCovers : HonestHeadsCover x start tu (time + 1))
-    (covers : HonestHeadsCover x root tu T) {w : ValidatorIndex} {k : ℕ}
+    (startCovers : HonestHeadsCover x 0 ΔW start tu (time + 1))
+    (covers : HonestHeadsCover x 0 ΔW root tu T) {w : ValidatorIndex} {k : ℕ}
     (receiverTick : x.lbl k = .tick w) (receiverRestarts : RestartsBefore x 0 ΔW k w)
     {lw : Local _ _ _}
     (receiverKnown : (x.cfg (k + 1)).nodes w = some lw) {tw : ℕ}
@@ -888,12 +951,19 @@ private theorem root_mem_filtered_of_reads_direct
       computeTimeAtSlotMs config genesisTimeMs first = .ok begin →
       ∃ i, (x.cfg i).clock u = some begin.toNat ∧ (x.cfg i).nodes u ≠ none ∧
         u ∉ (x.cfg i).crashed)
+    -- The caller restarted long enough before each of its ticks reading that start.
+    (rolloverRestarts : ∀ epoch, lu.st.state.getCurrentStoreEpoch config = .ok epoch →
+      ∀ (next : Epoch) (first : Slot) (begin : UInt64), addChecked epoch 1 = .ok next →
+      computeStartSlotAtEpoch preset next = .ok first →
+      computeTimeAtSlotMs config genesisTimeMs first = .ok begin →
+      ∀ m, x.lbl m = .tick u → (x.cfg (m + 1)).clock u = some begin.toNat →
+        RestartsBefore x 0 ΔW m u)
     -- A validator up and honest from the call epoch's first slot is up at its duties there.
     (dutiesUp : ∀ epoch, lu.st.state.getCurrentStoreEpoch config = .ok epoch →
       ∀ (epochStart : Slot) (epochBegin : UInt64),
       computeStartSlotAtEpoch preset epoch = .ok epochStart →
       computeTimeAtSlotMs config genesisTimeMs epochStart = .ok epochBegin →
-      ∀ v ∈ UpHonest x epochBegin.toNat time, ∀ slot index deadline,
+      ∀ v ∈ UpHonest x (epochBegin.toNat - ΔW) time, ∀ slot index deadline,
       assignment.committee v slot = some index →
       IsAttestationDeadline fork config genesisTimeMs slot deadline →
       computeEpochAtSlot preset slot = epoch →
@@ -903,10 +973,12 @@ private theorem root_mem_filtered_of_reads_direct
   have src := receiver_source_above_root_direct x unforgeable noCut hclock hacts pos delivery
     relays slots positive registries admitted fits prompt votes windows fit params ring
     anchorStore sound anchorSlot anchorBoundary anchorOk inHorizon roots anchorParent agree
-    selected pinned signed drift unslashed anchorGenesis included heldReads callTick callerKnown
-    callerClock upToDate atSlot headOk rollover inputs walk realized realizedHead low high
+    selected pinned anchorTimeOk anchorRoom signed drift unslashed anchorGenesis included heldReads
+    callTick callerKnown
+    callerClock callerRestarts upToDate atSlot headOk rollover inputs walk realized realizedHead
+    low high
     startCovers covers receiverTick receiverRestarts receiverKnown receiverClock atTime ready tree
-    descends strict rolloverUp dutiesUp
+    descends strict rolloverUp rolloverRestarts dutiesUp
   obtain ⟨top, topBlock, topFound, topAbove, sourceOk⟩ := src
   have reached := (reachable_direct x (fun _ => Store.Reachable.anchor anchorStore) (k + 1) w lw
     receiverKnown).1
@@ -934,7 +1006,8 @@ private theorem root_mem_filtered_of_reads_direct
   rw [read, Store.isViableLeaf_eq_true read epochOk votingOk (sourceOk leaf voting epoch leafTop
       epochOk votingOk) (.inr (finalized_read_above_root_direct x unforgeable noCut hclock hacts
         slots positive fits windows params ring anchorStore sound anchorSlot anchorBoundary
-        anchorOk inHorizon roots anchorParent agree selected pinned signed heldReads callTick
+        anchorOk inHorizon roots anchorParent agree selected pinned anchorTimeOk anchorRoom signed
+        heldReads callTick
         callerKnown callerClock atSlot headOk inputs walk realized low high covers receiverTick
         receiverKnown receiverClock atTime ready tree descends strict leafRoot))]
 

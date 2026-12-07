@@ -8,6 +8,7 @@ public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectTransport
 import all EthLib.Consensus.Proofs.ForkChoice.RstsDirectDutyVotes
 import all EthLib.Consensus.Proofs.ForkChoice.RstsDirectWindows
 import all EthLib.Consensus.Proofs.ForkChoice.RstsDirectSigners
+import all EthLib.Consensus.Proofs.ForkChoice.RstsDirectMiddle
 import all EthLib.Consensus.Proofs.ForkChoice.FastConfirmation.SourceWindowMargin
 
 /-!
@@ -264,7 +265,7 @@ private theorem receiver_origins_fresh_direct
     (epochStartOk : computeStartSlotAtEpoch preset callerEpoch = .ok epochStart)
     (epochStartTimeOk : computeTimeAtSlotMs config genesisTimeMs epochStart = .ok epochStartTime)
     -- From the caller's epoch on, honest heads descend from the historical block.
-    (historyCovers : HonestHeadsCover x historical epochStartTime.toNat tu)
+    (historyCovers : HonestHeadsCover x 0 ΔW historical epochStartTime.toNat tu)
     -- The caller came online by its epoch's start, and is up at each later slot start and before.
     {o t₀ : ℕ} (callerOnline : ComesOnlineAt x u o t₀) (callerStarted : t₀ ≤ epochStartTime.toNat)
     (callerUp : ∀ s (start : UInt64), computeTimeAtSlotMs config genesisTimeMs s = .ok start →
@@ -281,6 +282,16 @@ private theorem receiver_origins_fresh_direct
       RestartsBefore x 0 ΔW j u)
     -- The voter is not corrupted at the caller's tick.
     (honest : v ∉ (x.cfg n).adv)
+    -- The voter's restarts are long enough before its signings from the caller's epoch on.
+    (signerRestarts : ∀ n (l : Local _ _ _) t data,
+        (x.cfg n).nodes v = some l → (x.cfg n).clock v = some t →
+        MaySign config checks sources anchorState anchorBlock assignment genesisTimeMs v t
+          l.st.view l.st.state data →
+        epochStartTime.toNat ≤ t → t < tu →
+        ∀ m < n, x.lbl m = .tick v → (∀ j, m < j → j < n → x.lbl j ≠ .tick v) →
+          ∀ lm : Local _ _ _,
+            (x.cfg (m + 1)).nodes v = some lm → (x.cfg (m + 1)).clock v = some t →
+            lm.st.state = l.st.state → lm.st.view ⊆ l.st.view → RestartsBefore x 0 ΔW m v)
     {attestation : Attestation preset fork}
     (latest : lu.st.state.latestMessages[v]? = some (LatestMessage.ofAttestation attestation))
     (targetEpoch : attestation.data.target.epoch = computeEpochAtSlot preset attestation.data.slot)
@@ -333,9 +344,10 @@ private theorem receiver_origins_fresh_direct
     have := UInt64.le_iff_toNat_le.mp beginLe
     omega
   -- The signer voted at the deadline of the later slot, from a head above the historical block.
-  obtain ⟨signer, -, ls, ts, signerKnown, signerClock, committee, -, deadlineOk, -,
-    signerUpToDate, honestData, -⟩ :=
+  obtain ⟨signer, -, ls, ts, signerKnown, signerClock, signerDuty⟩ :=
     exists_maySign_of_signed_direct x unforgeable laterSent laterSigned honestK
+  have signerAt := signerRestarts signer ls ts _ signerKnown signerClock signerDuty
+  obtain ⟨committee, -, deadlineOk, -, signerUpToDate, honestData, -⟩ := signerDuty
   obtain ⟨signerHead, _, _, _, signerHeadOk, _, _, _, made⟩ := honestData
   have laterRoot := (getAttestationData_eq_ok_iff.mp made).2.2.2.1
   have laterEpoch := target_epoch_eq_of_getAttestationData made
@@ -399,7 +411,7 @@ private theorem receiver_origins_fresh_direct
   have signerBefore : ts < tu := by omega
   have signerAfter : epochStartTime.toNat ≤ ts := by omega
   have signerDescends := historyCovers ts signerAfter signerBefore v signer ls ts signerHead
-    signerKnown signerClock rfl signerUpToDate signerHeadOk
+    signerKnown signerClock rfl (signerAt signerAfter signerBefore) signerUpToDate signerHeadOk
   rw [Store.isAncestor_getHead_root signerHeadOk, ← laterRoot] at signerDescends
   -- The signer holds the historical block, the same block as the caller.
   have signerHistorical : ls.st.state.blocks[historical]? = some historicalBlock := by
@@ -504,8 +516,8 @@ private theorem caller_supporter_reaches_direct
     (epochStartOk : computeStartSlotAtEpoch preset callerEpoch = .ok epochStart)
     (epochStartTimeOk : computeTimeAtSlotMs config genesisTimeMs epochStart = .ok epochStartTime)
     -- From the caller's epoch on, honest heads descend from a block below the parent.
-    (historyCovers : HonestHeadsCover x historical epochStartTime.toNat tu)
-    (rootCovers : HonestHeadsCover x root tu time)
+    (historyCovers : HonestHeadsCover x 0 ΔW historical epochStartTime.toNat tu)
+    (rootCovers : HonestHeadsCover x 0 ΔW root tu time)
     -- The caller came online by its epoch's start, and is up at each later slot start and before.
     {o t₀ : ℕ} (callerOnline : ComesOnlineAt x u o t₀) (callerStarted : t₀ ≤ epochStartTime.toNat)
     (callerUp : ∀ s (start : UInt64), computeTimeAtSlotMs config genesisTimeMs s = .ok start →
@@ -547,6 +559,25 @@ private theorem caller_supporter_reaches_direct
       RestartsBefore x 0 ΔW j w)
     -- The supporter is not corrupted at the receiver's tick, nor at the caller's.
     (honest : v ∉ (x.cfg n).adv) (honestLater : v ∉ (x.cfg k).adv)
+    -- The voter's restarts are long enough before its signings from the caller's epoch on.
+    (originRestarts : ∀ n (l : Local _ _ _) t data,
+        (x.cfg n).nodes v = some l → (x.cfg n).clock v = some t →
+        MaySign config checks sources anchorState anchorBlock assignment genesisTimeMs v t
+          l.st.view l.st.state data →
+        epochStartTime.toNat ≤ t → t < tu →
+        ∀ m < n, x.lbl m = .tick v → (∀ j, m < j → j < n → x.lbl j ≠ .tick v) →
+          ∀ lm : Local _ _ _,
+            (x.cfg (m + 1)).nodes v = some lm → (x.cfg (m + 1)).clock v = some t →
+            lm.st.state = l.st.state → lm.st.view ⊆ l.st.view → RestartsBefore x 0 ΔW m v)
+    (signerRestarts : ∀ n (l : Local _ _ _) t data,
+        (x.cfg n).nodes v = some l → (x.cfg n).clock v = some t →
+        MaySign config checks sources anchorState anchorBlock assignment genesisTimeMs v t
+          l.st.view l.st.state data →
+        tu ≤ t → t < time →
+        ∀ m < n, x.lbl m = .tick v → (∀ j, m < j → j < n → x.lbl j ≠ .tick v) →
+          ∀ lm : Local _ _ _,
+            (x.cfg (m + 1)).nodes v = some lm → (x.cfg (m + 1)).clock v = some t →
+            lm.st.state = l.st.state → lm.st.view ⊆ l.st.view → RestartsBefore x 0 ΔW m v)
     {source : BeaconState preset fork}
     (supporter : v ∈ lu.st.state.supportersOf source ⟨root, .pending⟩) :
     (v ∈ lw.st.state.supportersOf source ⟨root, .pending⟩ ∨
@@ -672,13 +703,15 @@ private theorem caller_supporter_reaches_direct
       callerTick callerRestarts callerKnown callerClock callerTime callerUpToDate beginOk timeEq
       headOk historicalFound headHistorical callerEpochOk near epochStartOk epochStartTimeOk
       historyCovers callerOnline callerStarted callerUp callerRestartsAt callerRestartsBefore
-      honest latest origin.targetEpoch voteAbove greater receiverTick honestLater receiverKnown
+      honest originRestarts latest origin.targetEpoch voteAbove greater receiverTick honestLater
+      receiverKnown
     with allFresh | collision
   swap
   · exact .inr collision
   rcases mem_supportersOf_of_latest_signed_direct x unforgeable anchored receiverKnown
       receiverClock honestLater receivedOk notCounted upToDate le_rfl dueOk dueLt allFresh
-      rootCovers known rootAbove active receiverTick hclock hacts with member | collision
+      rootCovers known rootAbove active receiverTick hclock hacts signerRestarts
+    with member | collision
   · exact .inl (.inl member)
   · exact .inr collision
 
@@ -740,8 +773,8 @@ private theorem caller_parent_voter_reaches_direct
     {epochStart : Slot} {epochStartTime : UInt64}
     (epochStartOk : computeStartSlotAtEpoch preset callerEpoch = .ok epochStart)
     (epochStartTimeOk : computeTimeAtSlotMs config genesisTimeMs epochStart = .ok epochStartTime)
-    (historyCovers : HonestHeadsCover x historical epochStartTime.toNat tu)
-    (rootCovers : HonestHeadsCover x root tu time)
+    (historyCovers : HonestHeadsCover x 0 ΔW historical epochStartTime.toNat tu)
+    (rootCovers : HonestHeadsCover x 0 ΔW root tu time)
     -- The caller came online by its epoch's start, and is up at each later slot start and before.
     {o t₀ : ℕ} (callerOnline : ComesOnlineAt x u o t₀) (callerStarted : t₀ ≤ epochStartTime.toNat)
     (callerUp : ∀ s (start : UInt64), computeTimeAtSlotMs config genesisTimeMs s = .ok start →
@@ -798,6 +831,25 @@ private theorem caller_parent_voter_reaches_direct
       .ok participants)
     -- The voter is not corrupted at the receiver's tick, nor at the caller's.
     (honest : v ∉ (x.cfg n).adv) (honestLater : v ∉ (x.cfg k).adv)
+    -- The voter's restarts are long enough before its signings from the caller's epoch on.
+    (originRestarts : ∀ n (l : Local _ _ _) t data,
+        (x.cfg n).nodes v = some l → (x.cfg n).clock v = some t →
+        MaySign config checks sources anchorState anchorBlock assignment genesisTimeMs v t
+          l.st.view l.st.state data →
+        epochStartTime.toNat ≤ t → t < tu →
+        ∀ m < n, x.lbl m = .tick v → (∀ j, m < j → j < n → x.lbl j ≠ .tick v) →
+          ∀ lm : Local _ _ _,
+            (x.cfg (m + 1)).nodes v = some lm → (x.cfg (m + 1)).clock v = some t →
+            lm.st.state = l.st.state → lm.st.view ⊆ l.st.view → RestartsBefore x 0 ΔW m v)
+    (signerRestarts : ∀ n (l : Local _ _ _) t data,
+        (x.cfg n).nodes v = some l → (x.cfg n).clock v = some t →
+        MaySign config checks sources anchorState anchorBlock assignment genesisTimeMs v t
+          l.st.view l.st.state data →
+        tu ≤ t → t < time →
+        ∀ m < n, x.lbl m = .tick v → (∀ j, m < j → j < n → x.lbl j ≠ .tick v) →
+          ∀ lm : Local _ _ _,
+            (x.cfg (m + 1)).nodes v = some lm → (x.cfg (m + 1)).clock v = some t →
+            lm.st.state = l.st.state → lm.st.view ⊆ l.st.view → RestartsBefore x 0 ΔW m v)
     {source : BeaconState preset fork}
     (voter : v ∈ lu.st.state.parentVotersOf source parentParticipants block parent) :
     (v ∈ lw.st.state.supportersOf source ⟨root, .pending⟩ ∨
@@ -1027,7 +1079,8 @@ private theorem caller_parent_voter_reaches_direct
       callerTick callerRestarts callerKnown callerClock callerTime callerUpToDate beginOk timeEq
       headOk historicalFound headHistorical callerEpochOk near epochStartOk epochStartTimeOk
       historyCovers callerOnline callerStarted callerUp callerRestartsAt callerRestartsBefore
-      honest latest origin.targetEpoch voteAbove greater receiverTick honestLater receiverKnown
+      honest originRestarts latest origin.targetEpoch voteAbove greater receiverTick honestLater
+      receiverKnown
     with allFresh | collision
   swap
   · exact .inr collision
@@ -1036,7 +1089,7 @@ private theorem caller_parent_voter_reaches_direct
       rootCovers known rootAbove
       (List.mem_toFinset.mpr
         (mem_unslashedActiveBalances_of_found validatorFound isActive unslashed))
-      receiverTick hclock hacts with member | collision
+      receiverTick hclock hacts signerRestarts with member | collision
   · exact .inl (.inl member)
   · exact .inr collision
 
@@ -1072,7 +1125,7 @@ private theorem receiver_window_member_reaches_direct
     (beginOk : computeTimeAtSlotMs config genesisTimeMs slot = .ok begin)
     {root : Root} {block : BeaconBlock preset fork}
     -- From the caller's slot start on, honest heads descend from the root.
-    (rootCovers : HonestHeadsCover x root begin.toNat time)
+    (rootCovers : HonestHeadsCover x 0 ΔW root begin.toNat time)
     -- The receiver is read right after a tick of its own, after its restarts by the catch-up bound.
     {k : ℕ} (receiverTick : x.lbl k = .tick w) (receiverRestarts : RestartsBefore x 0 ΔW k w)
     {lw : Local _ _ _} (receiverKnown : (x.cfg (k + 1)).nodes w = some lw)
@@ -1111,6 +1164,22 @@ private theorem receiver_window_member_reaches_direct
     {source : BeaconState preset fork}
     -- The member is not corrupted at the receiver's tick, so at no earlier step.
     (honest : v ∉ (x.cfg k).adv)
+    -- The member's restarts are long enough before its votes and signings from the slot start.
+    (voterRestarts : ∀ n slot committeeIndex t l attestation indexed,
+      VoteAt x v slot committeeIndex t n l attestation indexed → begin.toNat ≤ t → t < time →
+      ∀ m < n, x.lbl m = .tick v → (∀ j, m < j → j < n → x.lbl j ≠ .tick v) →
+        ∀ lm : Local _ _ _,
+          (x.cfg (m + 1)).nodes v = some lm → (x.cfg (m + 1)).clock v = some t →
+          lm.st.state = l.st.state → lm.st.view ⊆ l.st.view → RestartsBefore x 0 ΔW m v)
+    (signerRestarts : ∀ n (l : Local _ _ _) t data,
+        (x.cfg n).nodes v = some l → (x.cfg n).clock v = some t →
+        MaySign config checks sources anchorState anchorBlock assignment genesisTimeMs v t
+          l.st.view l.st.state data →
+        begin.toNat ≤ t → t < time →
+        ∀ m < n, x.lbl m = .tick v → (∀ j, m < j → j < n → x.lbl j ≠ .tick v) →
+          ∀ lm : Local _ _ _,
+            (x.cfg (m + 1)).nodes v = some lm → (x.cfg (m + 1)).clock v = some t →
+            lm.st.state = l.st.state → lm.st.view ⊆ l.st.view → RestartsBefore x 0 ΔW m v)
     (active : v ∈ ((unslashedActiveBalances source).map (·.1)).toFinset)
     (member : v ∈ window)
     -- The member came online by the caller's slot start.
@@ -1160,7 +1229,7 @@ private theorem receiver_window_member_reaches_direct
     receiverRestartsBefore upToDate known
     (fun k' lk' tk' le known' clock' _ current' => finality lw receiverKnown k' le lk' tk' known'
       clock' current')
-    honest active memberOnline memberStarted
+    honest voterRestarts signerRestarts active memberOnline memberStarted
     ⟨dutySlot, committee, low, UInt64.lt_iff_toNat_lt.mpr (by
       have := UInt64.le_iff_toNat_le.mp high
       omega), assigned, memberUp dutySlot committee low high assigned⟩
@@ -1406,11 +1475,13 @@ theorem source_surplus_or_historical_evidence_with_direct
     -- The windows start at the start of the slot after the parent's.
     {firstTime : UInt64}
     (firstTimeOk : computeTimeAtSlotMs config genesisTimeMs first = .ok firstTime)
+    -- The honest set starts `ΔW` before a time `lo` at or before the windows' start.
+    {lo : ℕ} (loFirst : lo ≤ firstTime.toNat) (room : ΔW ≤ lo)
     {receiverLast : Slot} {exitAllowance : ℕ}
     -- The caller's window reserve and the receiver's exit bound read one reserve value.
     --
     -- The reserve reads the validators up and honest from the windows' start to the time.
-    (reserve : SourceWindowReserveWith (J := UpHonest x firstTime.toNat time) (config := config)
+    (reserve : SourceWindowReserveWith (J := UpHonest x (lo - ΔW) time) (config := config)
       lu.st.state head source first receiverLast exitAllowance) {horizon : Epoch}
     (bounded : HonestStoreEpochsBounded x horizon time)
     (roots : HeldBlockStateRootsNonzero x time)
@@ -1421,7 +1492,7 @@ theorem source_surplus_or_historical_evidence_with_direct
     (heldEarly : HeldStatesBeforeUpgrade x time)
     (enough : HeldRunStakeFloor x pre horizon time)
     (terminal : HeldTerminalStakeFloor x horizon time)
-    (rootCovers : HonestHeadsCover x root tu time)
+    (rootCovers : HonestHeadsCover x 0 ΔW root tu time)
     (headDescends : lu.st.state.isAncestor ⟨head, .pending⟩ ⟨root, .pending⟩ = .ok true)
     {historical : Root} {callerEpoch historicalEpoch : Epoch} {epochStart : Slot}
     {epochStartTime : UInt64}
@@ -1432,7 +1503,8 @@ theorem source_surplus_or_historical_evidence_with_direct
     (near : callerEpoch.toNat ≤ historicalEpoch.toNat + 1)
     (epochStartOk : computeStartSlotAtEpoch preset callerEpoch = .ok epochStart)
     (epochStartTimeOk : computeTimeAtSlotMs config genesisTimeMs epochStart = .ok epochStartTime)
-    (historyCovers : HonestHeadsCover x historical epochStartTime.toNat tu)
+    (loEpoch : lo ≤ epochStartTime.toNat)
+    (historyCovers : HonestHeadsCover x 0 ΔW historical epochStartTime.toNat tu)
     -- The caller came online by its epoch's start, and is up at each later slot start and before.
     {o t₀ : ℕ} (callerOnline : ComesOnlineAt x u o t₀) (callerStarted : t₀ ≤ epochStartTime.toNat)
     (callerUp : ∀ s (start : UInt64), computeTimeAtSlotMs config genesisTimeMs s = .ok start →
@@ -1492,9 +1564,9 @@ theorem source_surplus_or_historical_evidence_with_direct
     -- Each validator up and honest in the window came online by the caller's slot start.
     --
     -- It is up where its clock reads the deadline of each of its duties in the receiver's window.
-    (membersOnline : ∀ v ∈ UpHonest x firstTime.toNat time, ∃ o t, ComesOnlineAt x v o t ∧
+    (membersOnline : ∀ v ∈ UpHonest x (lo - ΔW) time, ∃ o t, ComesOnlineAt x v o t ∧
       t ≤ begin.toNat)
-    (dutiesUp : ∀ v ∈ UpHonest x firstTime.toNat time, ∀ s committeeIndex, slot ≤ s →
+    (dutiesUp : ∀ v ∈ UpHonest x (lo - ΔW) time, ∀ s committeeIndex, slot ≤ s →
       s ≤ receiverLast → assignment.committee v s = some committeeIndex →
       ∀ deadline, IsAttestationDeadline fork config genesisTimeMs s deadline →
         ∃ i, (x.cfg i).clock v = some deadline ∧ (x.cfg i).nodes v ≠ none ∧
@@ -1515,14 +1587,14 @@ theorem source_surplus_or_historical_evidence_with_direct
             if v ∈ ((unslashedActiveBalances source).map (·.1)).toFinset
             then balanceAt source v.toNat else 0)
             {v ∈ lw.st.state.supportersOf source ⟨root, .pending⟩ |
-              v ∈ UpHonest x firstTime.toNat time} +
+              v ∈ UpHonest x (lo - ΔW) time} +
           Models.stake (fun v =>
             if v ∈ ((unslashedActiveBalances source).map (·.1)).toFinset
             then balanceAt source v.toNat else 0)
             {v ∈ lw.st.state.parentVotersOf source participants block parent |
-              v ∈ UpHonest x firstTime.toNat time}) ∨
+              v ∈ UpHonest x (lo - ΔW) time}) ∨
       HonestCollision x time ∨ HistoricalDirectSafetyEvidence x pre time := by
-  set H := UpHonest x firstTime.toNat time
+  set H := UpHonest x (lo - ΔW) time
   set callerStore := lu.st.state
   set receiverStore := lw.st.state
   -- The finalized prefixes form one family, or the runs from the anchor give evidence.
@@ -1688,12 +1760,28 @@ theorem source_surplus_or_historical_evidence_with_direct
     rw [callerReal.1]
     exact_mod_cast callerTime
   have receiverStampLe : x.stamp k ≤ time := receiverReal.2
+  have orderedH : lo - ΔW ≤ time := by omega
   have honestCaller : ∀ v ∈ H, v ∉ (x.cfg (n + 1)).adv := fun v member =>
-    UpHonest.not_adv member ordered callerStampLe
+    UpHonest.not_adv member orderedH callerStampLe
   have honestCallerTick : ∀ v ∈ H, v ∉ (x.cfg n).adv := fun v member =>
-    UpHonest.not_adv member ordered (callerReal.2.trans (by exact_mod_cast callerTime))
+    UpHonest.not_adv member orderedH (callerReal.2.trans (by exact_mod_cast callerTime))
   have honestReceiver : ∀ v ∈ H, v ∉ (x.cfg k).adv := fun v member =>
-    UpHonest.not_adv member ordered receiverStampLe
+    UpHonest.not_adv member orderedH receiverStampLe
+  -- The set's start `lo` is at or before the caller's reading, the windows' start.
+  have loCaller : lo ≤ tu := by omega
+  -- So a member restarted long before its votes and signings in each window read below.
+  have signsFrom : ∀ v ∈ H, ∀ s, lo ≤ s → ∀ n (l : Local _ _ _) t data,
+      (x.cfg n).nodes v = some l → (x.cfg n).clock v = some t →
+      MaySign config checks sources anchorState anchorBlock assignment genesisTimeMs v t
+        l.st.view l.st.state data →
+      s ≤ t → t < time →
+      ∀ m < n, x.lbl m = .tick v → (∀ j, m < j → j < n → x.lbl j ≠ .tick v) →
+        ∀ lm : Local _ _ _,
+          (x.cfg (m + 1)).nodes v = some lm → (x.cfg (m + 1)).clock v = some t →
+          lm.st.state = l.st.state → lm.st.view ⊆ l.st.view → RestartsBefore x 0 ΔW m v :=
+    fun v member s loS n l t data known clock may low high =>
+      signerRestarts_of_upHonest x hclock hacts room member n l t data known clock may
+        (loS.trans low) high
   have equivocatorsOut : ∀ v ∈ callerStore.equivocatingIndices, v ∉ H := fun v member honest =>
     honestCaller v honest (equivocatingIndices_honest_direct x unforgeable noCut slots
       (fun b hb => by simp [Store.getForkchoiceStore_equivocatingIndices anchored] at hb)
@@ -1759,7 +1847,10 @@ theorem source_surplus_or_historical_evidence_with_direct
         (UInt64.le_trans (UInt64.le_of_lt blockAbove) low)
         (UInt64.lt_of_lt_of_le high slotLeCurrent) ok startOk)
       receiverRestartsAt receiverRestartsBefore (honestCallerTick v honest)
-      (honestReceiver v honest) supporter), honest⟩
+      (honestReceiver v honest)
+      (fun n l t data known clock may low high => signsFrom v honest _ loEpoch n l t data known
+        clock may low (Nat.lt_of_lt_of_le high callerTime))
+      (signsFrom v honest _ loCaller) supporter), honest⟩
   -- Honest caller parent voters support the root or vote for the parent at the receiver.
   have parentReach :
       {v ∈ callerStore.parentVotersOf source parentParticipants block parent | v ∈ H} ⊆
@@ -1779,7 +1870,10 @@ theorem source_surplus_or_historical_evidence_with_direct
         (fun s next start low high ok startOk => receiverUp s next start low
           (UInt64.lt_of_lt_of_le high slotLeCurrent) ok startOk)
         receiverRestartsAt receiverRestartsBefore firstOk beforeOk parentParticipantsOk
-        participantsOk (honestCallerTick v honest) (honestReceiver v honest) voter with
+        participantsOk (honestCallerTick v honest) (honestReceiver v honest)
+        (fun n l t data known clock may low high => signsFrom v honest _ loEpoch n l t data known
+          clock may low (Nat.lt_of_lt_of_le high callerTime))
+        (signsFrom v honest _ loCaller) voter with
       (supporter | parentVoter | justified) | collision
     · exact Finset.mem_union_left _ (Finset.mem_filter.mpr ⟨supporter, honest⟩)
     · exact Finset.mem_union_right _ (Finset.mem_filter.mpr ⟨parentVoter, honest⟩)
@@ -1872,7 +1966,10 @@ theorem source_surplus_or_historical_evidence_with_direct
       receiverStartedBegin
       (fun s next start low high ok startOk => receiverUp s next start
         (UInt64.le_trans parentSlotLe low) high ok startOk)
-      receiverRestartsAt receiverRestartsBefore (honestReceiver v honest) active
+      receiverRestartsAt receiverRestartsBefore (honestReceiver v honest)
+      (fun n s c t l a ix vote low high => voterRestarts_of_upHonest x hclock hacts room honest n
+        s c t l a ix vote ((loCaller.trans (le_of_eq timeEq)).trans low) high)
+      (signsFrom v honest _ (loCaller.trans (le_of_eq timeEq))) active
       (Store.mem_activeMembers.mp inXm).1 memberOnline memberStarted
       (fun s c low high assigned => dutiesUp v honest s c low (UInt64.le_trans high finishLe)
         assigned)), honest⟩

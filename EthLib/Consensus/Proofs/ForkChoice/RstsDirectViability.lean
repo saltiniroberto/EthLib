@@ -61,7 +61,11 @@ theorem callRolloverRead_or_evidence_direct
     (anchored : getForkchoiceStore config anchorState anchorBlock = .ok anchor)
     (anchorSlot : anchorBlock.slot = anchorState.slot)
     (anchorBoundary : isStartSlotAtEpoch preset anchorBlock.slot = .ok true)
-    (signed : JustifiedHonestlySigned x anchor.justifiedCheckpoint.epoch 0 last)
+    {anchorTime : UInt64}
+    (anchorTimeOk : computeTimeAtSlotMs config genesisTimeMs anchorBlock.slot = .ok anchorTime)
+    (anchorRoom : ΔW ≤ anchorTime.toNat)
+    (signed : JustifiedHonestlySigned x anchor.justifiedCheckpoint.epoch (anchorTime.toNat - ΔW) 0
+      last)
     (roots : HeldBlockStateRootsNonzero x last) (absent : AnchorParentAbsent x last)
     {horizon : Epoch} (bounded : HonestStoreEpochsBounded x horizon last)
     (parameters : DirectSafety.Parameters preset) {g : ForkedBeaconState preset}
@@ -97,7 +101,8 @@ theorem callRolloverRead_or_evidence_direct
     CallRolloverRead x u n head last ∨ HonestCollision x last ∨
       HistoricalDirectSafetyEvidence x pre last := by
   rcases honestHeadsExist_or_evidence_of_gated_direct pos delivery hclock hacts relays unforgeable
-      noCut slots admitted fits prompt votes anchored anchorSlot anchorBoundary signed roots absent
+      noCut slots admitted fits prompt votes anchored anchorSlot anchorBoundary anchorTimeOk
+      anchorRoom signed roots absent
       bounded parameters genesis pre heldEarly enough terminal ceiling scoreFits seeds room weights
       supply fit 0 with heads | alternative
   swap
@@ -146,17 +151,22 @@ theorem rootInFilteredTree_of_checked_direct
     (room : .glamsterdam ≤ fork → AnchorRegistryRoom preset anchorState horizon)
     (roots : HeldBlockStateRootsNonzero x time) (anchorParent : AnchorParentAbsent x time)
     (pinned : JustifiedPinned x anchorEpoch margin 0 time)
-    (signed : JustifiedHonestlySigned x anchorEpoch 0 time)
+    {anchorTime : UInt64}
+    (anchorTimeOk : computeTimeAtSlotMs config genesisTimeMs anchorBlock.slot = .ok anchorTime)
+    (anchorRoom : ΔW ≤ anchorTime.toNat)
+    (signed : JustifiedHonestlySigned x anchorEpoch (anchorTime.toNat - ΔW) 0
+      time)
     (drift : QuorumDriftWithin x horizon time) (unslashed : HonestCountedStatesUnslashed x time)
     (floor : HeldTerminalStakeFloor x horizon time)
     (anchorGenesis : secondsToMilliseconds anchorState.genesisTime = genesisTimeMs)
     (params : DirectSafety.Parameters preset) (genesis : Genesis config checks g)
     (upgrade : HeldStatesBeforeUpgrade x time)
     (enough : HeldRunStakeFloor x pre horizon time)
-    (included : TargetIncluded x time)
+    (included : TargetIncluded x 0 ΔW time)
     {u : ValidatorIndex} {n : ℕ} (callTick : x.lbl n = .tick u) {lu : Local _ _ _}
     (callerKnown : (x.cfg n).nodes u = some lu) {tu : ℕ}
     (callerClock : (x.cfg n).clock u = some tu)
+    (callerRestarts : RestartsBefore x 0 ΔW n u)
     (upToDate : UpToDate config checks sources tu lu.st.view lu.st.state)
     (atSlot : ∃ slot begin, lu.st.state.getCurrentSlot config = .ok slot ∧
       computeTimeAtSlotMs config genesisTimeMs slot = .ok begin ∧ tu = begin.toNat)
@@ -164,14 +174,14 @@ theorem rootInFilteredTree_of_checked_direct
     {chain later : List Root}
     (headOk : lu.st.state.getHead config = .ok head)
     (rollover : CallRolloverRead x u n head.root time)
-    (inputs : CallCheckpointInputs x margin anchor.finalizedCheckpoint.root u n fcr head
+    (inputs : CallCheckpointInputs x 0 ΔW margin anchor.finalizedCheckpoint.root u n fcr head
       start root time)
     (walk : lu.st.state.getAncestorRoots head.root start = .ok (chain ++ root :: later))
     (realized : AcceptedRealizedRecent lu.st.state (chain ++ [root]))
     (realizedHead : AcceptedRealizedHead lu.st.state config head.root (chain ++ [root]))
     (low : tu ≤ T) (high : T ≤ time)
-    (startCovers : HonestHeadsCover x start tu (time + 1))
-    (covers : HonestHeadsCover x root tu T) {w : ValidatorIndex} {k : ℕ}
+    (startCovers : HonestHeadsCover x 0 ΔW start tu (time + 1))
+    (covers : HonestHeadsCover x 0 ΔW root tu T) {w : ValidatorIndex} {k : ℕ}
     (receiverTick : x.lbl k = .tick w) (receiverRestarts : RestartsBefore x 0 ΔW k w)
     {lw : Local _ _ _}
     (receiverKnown : (x.cfg (k + 1)).nodes w = some lw) {tw : ℕ}
@@ -189,12 +199,19 @@ theorem rootInFilteredTree_of_checked_direct
       computeTimeAtSlotMs config genesisTimeMs first = .ok begin →
       ∃ i, (x.cfg i).clock u = some begin.toNat ∧ (x.cfg i).nodes u ≠ none ∧
         u ∉ (x.cfg i).crashed)
+    -- The caller restarted long enough before each of its ticks reading that start.
+    (rolloverRestarts : ∀ epoch, lu.st.state.getCurrentStoreEpoch config = .ok epoch →
+      ∀ (next : Epoch) (first : Slot) (begin : UInt64), addChecked epoch 1 = .ok next →
+      computeStartSlotAtEpoch preset next = .ok first →
+      computeTimeAtSlotMs config genesisTimeMs first = .ok begin →
+      ∀ m, x.lbl m = .tick u → (x.cfg (m + 1)).clock u = some begin.toNat →
+        RestartsBefore x 0 ΔW m u)
     -- A validator up and honest from the call epoch's first slot is up at its duties there.
     (dutiesUp : ∀ epoch, lu.st.state.getCurrentStoreEpoch config = .ok epoch →
       ∀ (epochStart : Slot) (epochBegin : UInt64),
       computeStartSlotAtEpoch preset epoch = .ok epochStart →
       computeTimeAtSlotMs config genesisTimeMs epochStart = .ok epochBegin →
-      ∀ v ∈ UpHonest x epochBegin.toNat time, ∀ slot index deadline,
+      ∀ v ∈ UpHonest x (epochBegin.toNat - ΔW) time, ∀ slot index deadline,
       assignment.committee v slot = some index →
       IsAttestationDeadline fork config genesisTimeMs slot deadline →
       computeEpochAtSlot preset slot = epoch →
@@ -218,10 +235,12 @@ theorem rootInFilteredTree_of_checked_direct
   · exact .inl (root_mem_filtered_of_reads_direct x unforgeable noCut hclock hacts pos delivery
       relays slots positive registries admitted fits prompt votes windows fit params ring
       anchorStore sound anchorSlot anchorBoundary anchorOk inHorizon roots anchorParent agree
-      selected pinned signed drift unslashed anchorGenesis included heldReads callTick callerKnown
-      callerClock upToDate atSlot headOk rollover inputs walk realized realizedHead low high
+      selected pinned anchorTimeOk anchorRoom signed drift unslashed anchorGenesis included
+      heldReads callTick callerKnown
+      callerClock callerRestarts upToDate atSlot headOk rollover inputs walk realized realizedHead
+      low high
       startCovers covers receiverTick receiverRestarts receiverKnown receiverClock atTime ready
-      tree descends strict rolloverUp dutiesUp)
+      tree descends strict rolloverUp rolloverRestarts dutiesUp)
   · exact .inr (.inr (.inl evidence))
 
 open Framework.RealStsMulticastMultisetLog in
@@ -257,14 +276,18 @@ theorem rootInFilteredTree_of_checked_or_evidence_direct
     (room : .glamsterdam ≤ fork → AnchorRegistryRoom preset anchorState horizon)
     (roots : HeldBlockStateRootsNonzero x time) (anchorParent : AnchorParentAbsent x time)
     (pinned : JustifiedPinned x anchorEpoch margin 0 time)
-    (signed : JustifiedHonestlySigned x anchorEpoch 0 time)
+    {anchorTime : UInt64}
+    (anchorTimeOk : computeTimeAtSlotMs config genesisTimeMs anchorBlock.slot = .ok anchorTime)
+    (anchorRoom : ΔW ≤ anchorTime.toNat)
+    (signed : JustifiedHonestlySigned x anchorEpoch (anchorTime.toNat - ΔW) 0
+      time)
     (drift : QuorumDriftWithin x horizon time) (unslashed : HonestCountedStatesUnslashed x time)
     (floor : HeldTerminalStakeFloor x horizon time)
     (anchorGenesis : secondsToMilliseconds anchorState.genesisTime = genesisTimeMs)
     (params : DirectSafety.Parameters preset) (genesis : Genesis config checks g)
     (upgrade : HeldStatesBeforeUpgrade x time)
     (enough : HeldRunStakeFloor x pre horizon time)
-    (included : TargetIncluded x time)
+    (included : TargetIncluded x 0 ΔW time)
     -- The caller's head read rests on the proposer-score bound.
     --
     -- Before Gloas it also rests on the active-stake ceiling.
@@ -276,20 +299,21 @@ theorem rootInFilteredTree_of_checked_or_evidence_direct
     {u : ValidatorIndex} {n : ℕ} (callTick : x.lbl n = .tick u) {lu : Local _ _ _}
     (callerKnown : (x.cfg n).nodes u = some lu) {tu : ℕ}
     (callerClock : (x.cfg n).clock u = some tu)
+    (callerRestarts : RestartsBefore x 0 ΔW n u)
     (upToDate : UpToDate config checks sources tu lu.st.view lu.st.state)
     (atSlot : ∃ slot begin, lu.st.state.getCurrentSlot config = .ok slot ∧
       computeTimeAtSlotMs config genesisTimeMs slot = .ok begin ∧ tu = begin.toNat)
     {fcr : FastConfirmationStore} {head : ForkChoiceNode} {start root : Root}
     {chain later : List Root}
     (headOk : lu.st.state.getHead config = .ok head)
-    (inputs : CallCheckpointInputs x margin anchor.finalizedCheckpoint.root u n fcr head
+    (inputs : CallCheckpointInputs x 0 ΔW margin anchor.finalizedCheckpoint.root u n fcr head
       start root time)
     (walk : lu.st.state.getAncestorRoots head.root start = .ok (chain ++ root :: later))
     (realized : AcceptedRealizedRecent lu.st.state (chain ++ [root]))
     (realizedHead : AcceptedRealizedHead lu.st.state config head.root (chain ++ [root]))
     (low : tu ≤ T) (high : T ≤ time)
-    (startCovers : HonestHeadsCover x start tu (time + 1))
-    (covers : HonestHeadsCover x root tu T) {w : ValidatorIndex} {k : ℕ}
+    (startCovers : HonestHeadsCover x 0 ΔW start tu (time + 1))
+    (covers : HonestHeadsCover x 0 ΔW root tu T) {w : ValidatorIndex} {k : ℕ}
     (receiverTick : x.lbl k = .tick w) (receiverRestarts : RestartsBefore x 0 ΔW k w)
     {lw : Local _ _ _}
     (receiverKnown : (x.cfg (k + 1)).nodes w = some lw) {tw : ℕ}
@@ -320,12 +344,19 @@ theorem rootInFilteredTree_of_checked_or_evidence_direct
       computeTimeAtSlotMs config genesisTimeMs first = .ok begin →
       ∃ i, (x.cfg i).clock u = some begin.toNat ∧ (x.cfg i).nodes u ≠ none ∧
         u ∉ (x.cfg i).crashed)
+    -- The caller restarted long enough before each of its ticks reading that start.
+    (rolloverRestarts : ∀ epoch, lu.st.state.getCurrentStoreEpoch config = .ok epoch →
+      ∀ (next : Epoch) (first : Slot) (begin : UInt64), addChecked epoch 1 = .ok next →
+      computeStartSlotAtEpoch preset next = .ok first →
+      computeTimeAtSlotMs config genesisTimeMs first = .ok begin →
+      ∀ m, x.lbl m = .tick u → (x.cfg (m + 1)).clock u = some begin.toNat →
+        RestartsBefore x 0 ΔW m u)
     -- A validator up and honest from the call epoch's first slot is up at its duties there.
     (dutiesUp : ∀ epoch, lu.st.state.getCurrentStoreEpoch config = .ok epoch →
       ∀ (epochStart : Slot) (epochBegin : UInt64),
       computeStartSlotAtEpoch preset epoch = .ok epochStart →
       computeTimeAtSlotMs config genesisTimeMs epochStart = .ok epochBegin →
-      ∀ v ∈ UpHonest x epochBegin.toNat time, ∀ slot index deadline,
+      ∀ v ∈ UpHonest x (epochBegin.toNat - ΔW) time, ∀ slot index deadline,
       assignment.committee v slot = some index →
       IsAttestationDeadline fork config genesisTimeMs slot deadline →
       computeEpochAtSlot preset slot = epoch →
@@ -336,17 +367,20 @@ theorem rootInFilteredTree_of_checked_or_evidence_direct
         CrossStoreJustifiedEvidence x pre time := by
   have sound := (DirectSafety.run_justified_separated pre genesis).1
   rcases callRolloverRead_or_evidence_direct pos delivery hclock hacts relays unforgeable noCut
-      slots admitted fits prompt votes anchorStore anchorSlot anchorBoundary (anchorOk ▸ signed)
+      slots admitted fits prompt votes anchorStore anchorSlot anchorBoundary anchorTimeOk
+      anchorRoom (anchorOk ▸ signed)
       roots anchorParent inHorizon params genesis pre upgrade enough floor ceiling scoreFits
       fit.seeds u n head.root room weights supply (fun _ => fit) rolloverReads with
     rollover | collision | historical
   · rcases rootInFilteredTree_of_checked_direct x unforgeable noCut hclock hacts pre pos delivery
         relays slots admitted fits prompt votes windows fit ring anchorStore sound anchorSlot
-        anchorBoundary anchorOk inHorizon room roots anchorParent pinned signed drift unslashed
+        anchorBoundary anchorOk inHorizon room roots anchorParent pinned anchorTimeOk anchorRoom
+        signed drift unslashed
         floor anchorGenesis params genesis upgrade enough included callTick callerKnown
-        callerClock upToDate atSlot headOk rollover inputs walk realized realizedHead low high
+        callerClock callerRestarts upToDate atSlot headOk rollover inputs walk realized
+        realizedHead low high
         startCovers covers receiverTick receiverRestarts receiverKnown receiverClock atTime ready
-        tree descends strict rolloverUp dutiesUp with
+        tree descends strict rolloverUp rolloverRestarts dutiesUp with
       member | collision | held | cross
     · exact .inl member
     · exact .inr (.inl collision)
@@ -390,8 +424,8 @@ theorem honestTargetVotes_signed_of_checked_or_evidence_direct
     (headOk : lu.st.state.getHead config = .ok head)
     (justified : lu.st.state.willCurrentTargetBeJustified config head.root = .ok true)
     {windowFirst windowLast : ℕ}
-    (count : HonestTargetVotes x windowFirst windowLast margin u n head.root)
-    (ordered : windowFirst ≤ windowLast)
+    (count : HonestTargetVotes x (windowFirst - ΔW) windowLast margin u n head.root)
+    (ordered : windowFirst ≤ windowLast) (order : windowFirst ≤ tu) (windowRoom : ΔW ≤ windowFirst)
     (targetOk : lu.st.state.getCurrentTarget config head.root = .ok target)
     (originEpochOk : lu.st.state.getBlockEpoch origin = .ok target.epoch)
     (descends : lu.st.state.isAncestor ⟨head.root, .pending⟩ ⟨origin, .pending⟩ = .ok true)
@@ -399,12 +433,14 @@ theorem honestTargetVotes_signed_of_checked_or_evidence_direct
     (firstOk : computeStartSlotAtEpoch preset nextEpoch = .ok first)
     (beginOk : computeTimeAtSlotMs config genesisTimeMs first = .ok begin)
     (beginLe : begin.toNat ≤ time) (horizonLe : begin.toNat ≤ windowLast)
-    (covers : HonestHeadsCover x origin tu (begin.toNat + 1))
+    (covers : HonestHeadsCover x 0 ΔW origin tu (begin.toNat + 1))
     -- The caller is up at a step where its clock reads the next epoch's start.
     (rolloverUp : ∃ i, (x.cfg i).clock u = some begin.toNat ∧ (x.cfg i).nodes u ≠ none ∧
       u ∉ (x.cfg i).crashed)
+    (rolloverRestarts : ∀ m, x.lbl m = .tick u → (x.cfg (m + 1)).clock u = some begin.toNat →
+      RestartsBefore x 0 ΔW m u)
     -- Counted voters are up at their duties of the target's epoch.
-    (dutiesUp : ∀ v ∈ UpHonest x windowFirst windowLast, ∀ slot index deadline,
+    (dutiesUp : ∀ v ∈ UpHonest x (windowFirst - ΔW) windowLast, ∀ slot index deadline,
       assignment.committee v slot = some index →
       IsAttestationDeadline fork config genesisTimeMs slot deadline →
       computeEpochAtSlot preset slot = target.epoch →
@@ -412,7 +448,11 @@ theorem honestTargetVotes_signed_of_checked_or_evidence_direct
         v ∉ (x.cfg i).crashed)
     -- The caller's head read at the next epoch's start rests on these, up to two alternatives.
     (admitted : BlocksAdmitted x 0 (ΔR + Δ) time)
-    (signed : JustifiedHonestlySigned x anchor.justifiedCheckpoint.epoch 0 time)
+    {anchorTime : UInt64}
+    (anchorTimeOk : computeTimeAtSlotMs config genesisTimeMs anchorBlock.slot = .ok anchorTime)
+    (anchorRoom : ΔW ≤ anchorTime.toNat)
+    (signed : JustifiedHonestlySigned x anchor.justifiedCheckpoint.epoch (anchorTime.toNat - ΔW) 0
+      time)
     (absent : AnchorParentAbsent x time) {horizon : Epoch}
     (bounded : HonestStoreEpochsBounded x horizon time)
     (parameters : DirectSafety.Parameters preset) {g : ForkedBeaconState preset}
@@ -443,7 +483,7 @@ theorem honestTargetVotes_signed_of_checked_or_evidence_direct
       lu.st.state.getPulledUpHeadState config head.root = .ok state ∧
       getTotalActiveBalance state = .ok total ∧
       2 * total.toNat + margin ≤ 3 * stake (fun v => balanceAt state v.toNat) voters ∧
-      ∀ v ∈ voters, v ∈ UpHonest x windowFirst windowLast ∧ v ∈ activeVoters state ∧
+      ∀ v ∈ voters, v ∈ UpHonest x (windowFirst - ΔW) windowLast ∧ v ∈ activeVoters state ∧
         SignsTarget x v target ((begin.toNat - 1 : ℕ) : ℝ)) ∨
       HonestCollision x time ∨ HistoricalDirectSafetyEvidence x pre time := by
   have sound := (DirectSafety.run_justified_separated pre genesis).1
@@ -454,14 +494,16 @@ theorem honestTargetVotes_signed_of_checked_or_evidence_direct
       (honestRegistries_of_room_direct x slots h anchored (UInt64.le_of_eq anchorSlot) sound
         bounded (room h) w k l t known clock le).1
   rcases callRolloverRead_or_evidence_direct pos delivery hclock hacts relays unforgeable noCut
-      slots admitted fits prompt votes anchored anchorSlot anchorAtBoundary signed nonzero absent
+      slots admitted fits prompt votes anchored anchorSlot anchorAtBoundary anchorTimeOk anchorRoom
+      signed nonzero absent
       bounded parameters genesis pre heldEarly enough terminal ceiling scoreFits fit.seeds u n
       head.root room weights supply (fun _ => fit) rolloverReads with
     read | collision | historical
   · exact (honestTargetVotes_signed_of_checked_direct x hclock hacts slots retained registries fits
       prompt votes windows fit nonzero anchored anchorSlot anchorAtBoundary callTick callerKnown
-      callerClock upToDate atSlotStart headOk justified count ordered targetOk originEpochOk
-      descends nextOk firstOk beginOk beginLe horizonLe covers rolloverUp
+      callerClock upToDate atSlotStart headOk justified count ordered order windowRoom
+      targetOk originEpochOk
+      descends nextOk firstOk beginOk beginLe horizonLe covers rolloverUp rolloverRestarts
       (read lu callerKnown target nextEpoch first begin targetOk nextOk firstOk beginOk beginLe)
       dutiesUp).imp_right .inl
   · exact .inr (.inl collision)
@@ -499,7 +541,11 @@ theorem rootViableAt_of_checked_direct
     (bounded : HonestStoreEpochsBounded x horizon time)
     (roots : HeldBlockStateRootsNonzero x time) (absent : AnchorParentAbsent x time)
     (pinned : JustifiedPinned x anchorEpoch margin 0 time)
-    (signedAll : JustifiedHonestlySigned x anchorEpoch 0 time)
+    {anchorTime : UInt64}
+    (anchorTimeOk : computeTimeAtSlotMs config genesisTimeMs anchorBlock.slot = .ok anchorTime)
+    (anchorRoom : ΔW ≤ anchorTime.toNat)
+    (signedAll : JustifiedHonestlySigned x anchorEpoch (anchorTime.toNat - ΔW) 0
+      time)
     (quorumDrift : QuorumDriftWithin x horizon time)
     (unslashed : HonestCountedStatesUnslashed x time)
     (terminal : HeldTerminalStakeFloor x horizon time)
@@ -507,10 +553,11 @@ theorem rootViableAt_of_checked_direct
     (parameters : DirectSafety.Parameters preset) (genesis : Genesis config checks g)
     (heldEarly : HeldStatesBeforeUpgrade x time)
     (enough : HeldRunStakeFloor x pre horizon time)
-    (included : TargetIncluded x time)
+    (included : TargetIncluded x 0 ΔW time)
     {u : ValidatorIndex} {n : ℕ} (callTick : x.lbl n = .tick u) {lu : Local _ _ _}
     (callerKnown : (x.cfg n).nodes u = some lu) {tu : ℕ}
     (callerClock : (x.cfg n).clock u = some tu)
+    (callerRestarts : RestartsBefore x 0 ΔW n u)
     (callerUpToDate : UpToDate config checks sources tu lu.st.view lu.st.state)
     {slot : Slot} {begin : UInt64}
     (slotOk : lu.st.state.getCurrentSlot config = .ok slot)
@@ -519,15 +566,15 @@ theorem rootViableAt_of_checked_direct
     {fcr : FastConfirmationStore} {head : ForkChoiceNode} {startRoot root : Root}
     {chain later : List Root} (headOk : lu.st.state.getHead config = .ok head)
     (rollover : CallRolloverRead x u n head.root time)
-    (inputs : CallCheckpointInputs x margin anchor.finalizedCheckpoint.root u n fcr head
+    (inputs : CallCheckpointInputs x 0 ΔW margin anchor.finalizedCheckpoint.root u n fcr head
       startRoot root time)
     (walked : lu.st.state.getAncestorRoots head.root startRoot = .ok (chain ++ root :: later))
     (realized : AcceptedRealizedRecent lu.st.state (chain ++ [root]))
     (realizedHead : AcceptedRealizedHead lu.st.state config head.root (chain ++ [root]))
-    (startCovers : HonestHeadsCover x startRoot tu (time + 1))
+    (startCovers : HonestHeadsCover x 0 ΔW startRoot tu (time + 1))
     (holds : HonestHoldsFrom x 0 ΔW root tu time)
     (T : ℕ) (low : tu ≤ T) (high : T ≤ time)
-    (covers : HonestHeadsCover x root tu T)
+    (covers : HonestHeadsCover x 0 ΔW root tu T)
     (room : .glamsterdam ≤ fork → AnchorRegistryRoom preset anchorState horizon)
     -- The caller is up at a step where its clock reads the start of the epoch after the call's.
     (rolloverUp : ∀ epoch, lu.st.state.getCurrentStoreEpoch config = .ok epoch →
@@ -536,12 +583,19 @@ theorem rootViableAt_of_checked_direct
       computeTimeAtSlotMs config genesisTimeMs first = .ok begin →
       ∃ i, (x.cfg i).clock u = some begin.toNat ∧ (x.cfg i).nodes u ≠ none ∧
         u ∉ (x.cfg i).crashed)
+    -- The caller restarted long enough before each of its ticks reading that start.
+    (rolloverRestarts : ∀ epoch, lu.st.state.getCurrentStoreEpoch config = .ok epoch →
+      ∀ (next : Epoch) (first : Slot) (begin : UInt64), addChecked epoch 1 = .ok next →
+      computeStartSlotAtEpoch preset next = .ok first →
+      computeTimeAtSlotMs config genesisTimeMs first = .ok begin →
+      ∀ m, x.lbl m = .tick u → (x.cfg (m + 1)).clock u = some begin.toNat →
+        RestartsBefore x 0 ΔW m u)
     -- A validator up and honest from the call epoch's first slot is up at its duties there.
     (dutiesUp : ∀ epoch, lu.st.state.getCurrentStoreEpoch config = .ok epoch →
       ∀ (epochStart : Slot) (epochBegin : UInt64),
       computeStartSlotAtEpoch preset epoch = .ok epochStart →
       computeTimeAtSlotMs config genesisTimeMs epochStart = .ok epochBegin →
-      ∀ v ∈ UpHonest x epochBegin.toNat time, ∀ slot index deadline,
+      ∀ v ∈ UpHonest x (epochBegin.toNat - ΔW) time, ∀ slot index deadline,
       assignment.committee v slot = some index →
       IsAttestationDeadline fork config genesisTimeMs slot deadline →
       computeEpochAtSlot preset slot = epoch →
@@ -568,18 +622,22 @@ theorem rootViableAt_of_checked_direct
       ⟨slot, begin, slotOk, beginOk, timeEq⟩
     have route := (justified_comparable_of_checked_direct x unforgeable noCut hclock hacts
       anchored sound anchorSlot anchorBoundary slots fits windows parameters incrementPositive
-      anchorEpochOk bounded roots absent genesis pre heldEarly enough terminal pinned signedAll
-      callTick callerKnown callerClock callerUpToDate atSlot headOk callerEpochOk inputs low high
+      anchorEpochOk bounded roots absent genesis pre heldEarly enough terminal pinned anchorTimeOk
+      anchorRoom signedAll
+      callTick callerKnown callerClock callerRestarts callerUpToDate atSlot headOk callerEpochOk
+      inputs low high
       startCovers covers holds tick restarts known clock restartsSlots up rfl upToDate hdOk
       early).resolve_right (not_or.mpr ⟨collide, cross⟩)
     refine (route_of_split route fun above different => ?_).imp_right fun inTree => ⟨inTree, early⟩
     exact (rootInFilteredTree_of_checked_direct x unforgeable noCut hclock hacts pre pos delivery
         relays slots admitted fits prompt votes windows fit ring anchored sound anchorSlot
-        anchorBoundary anchorEpochOk bounded room roots absent pinned signedAll quorumDrift
+        anchorBoundary anchorEpochOk bounded room roots absent pinned anchorTimeOk anchorRoom
+        signedAll quorumDrift
         unslashed terminal anchorGenesis parameters genesis heldEarly enough included callTick
-        callerKnown callerClock callerUpToDate atSlot headOk rollover inputs walked realized
+        callerKnown callerClock callerRestarts callerUpToDate atSlot headOk rollover inputs walked
+        realized
         realizedHead low high startCovers covers tick restarts known clock rfl upToDate tree above
-        different rolloverUp dutiesUp).resolve_right
+        different rolloverUp rolloverRestarts dutiesUp).resolve_right
         (not_or.mpr ⟨collide, not_or.mpr ⟨evidence, cross⟩⟩)
   · -- A late checkpoint has an honest signer, which puts it above the root.
     have late : computeEpochAtSlot preset slot < l.st.state.justifiedCheckpoint.epoch :=
@@ -603,10 +661,10 @@ theorem rootViableAt_of_checked_direct
       slots (UInt64.le_of_eq anchorSlot)
     rw [slotOk, Except.ok.injEq] at callerCurrentOk
     subst callerCurrentOk
-    exact .inl ((justified_descends_of_signer_direct x unforgeable anchored anchorSlot
+    exact .inl ((justified_descends_of_signer_direct x unforgeable hclock hacts anchored anchorSlot
       anchorBoundary fit.positive fits roots callerKnown callerClock callerHeld (low.trans high)
       beginOk timeEq (callerBlocks root block callerHeld) rfl covers high known clock rfl upToDate
-      hdOk currentOk late signer).resolve_right collide)
+      hdOk currentOk late anchorTimeOk anchorRoom signer).resolve_right collide)
 
 open Framework.RealStsMulticastMultisetLog in
 /-- At a time `T`, a call's confirmed root is viable, given its coverage before `T`.
@@ -638,7 +696,11 @@ theorem rootViableAt_of_checked_or_evidence_direct
     (bounded : HonestStoreEpochsBounded x horizon time)
     (roots : HeldBlockStateRootsNonzero x time) (absent : AnchorParentAbsent x time)
     (pinned : JustifiedPinned x anchorEpoch margin 0 time)
-    (signedAll : JustifiedHonestlySigned x anchorEpoch 0 time)
+    {anchorTime : UInt64}
+    (anchorTimeOk : computeTimeAtSlotMs config genesisTimeMs anchorBlock.slot = .ok anchorTime)
+    (anchorRoom : ΔW ≤ anchorTime.toNat)
+    (signedAll : JustifiedHonestlySigned x anchorEpoch (anchorTime.toNat - ΔW) 0
+      time)
     (quorumDrift : QuorumDriftWithin x horizon time)
     (unslashed : HonestCountedStatesUnslashed x time)
     (terminal : HeldTerminalStakeFloor x horizon time)
@@ -646,7 +708,7 @@ theorem rootViableAt_of_checked_or_evidence_direct
     (parameters : DirectSafety.Parameters preset) (genesis : Genesis config checks g)
     (heldEarly : HeldStatesBeforeUpgrade x time)
     (enough : HeldRunStakeFloor x pre horizon time)
-    (included : TargetIncluded x time)
+    (included : TargetIncluded x 0 ΔW time)
     -- The caller's head read rests on the proposer-score bound.
     --
     -- Before Gloas it also rests on the active-stake ceiling.
@@ -658,6 +720,7 @@ theorem rootViableAt_of_checked_or_evidence_direct
     {u : ValidatorIndex} {n : ℕ} (callTick : x.lbl n = .tick u) {lu : Local _ _ _}
     (callerKnown : (x.cfg n).nodes u = some lu) {tu : ℕ}
     (callerClock : (x.cfg n).clock u = some tu)
+    (callerRestarts : RestartsBefore x 0 ΔW n u)
     (callerUpToDate : UpToDate config checks sources tu lu.st.view lu.st.state)
     {slot : Slot} {begin : UInt64}
     (slotOk : lu.st.state.getCurrentSlot config = .ok slot)
@@ -665,15 +728,15 @@ theorem rootViableAt_of_checked_or_evidence_direct
     (timeEq : tu = begin.toNat)
     {fcr : FastConfirmationStore} {head : ForkChoiceNode} {startRoot root : Root}
     {chain later : List Root} (headOk : lu.st.state.getHead config = .ok head)
-    (inputs : CallCheckpointInputs x margin anchor.finalizedCheckpoint.root u n fcr head
+    (inputs : CallCheckpointInputs x 0 ΔW margin anchor.finalizedCheckpoint.root u n fcr head
       startRoot root time)
     (walked : lu.st.state.getAncestorRoots head.root startRoot = .ok (chain ++ root :: later))
     (realized : AcceptedRealizedRecent lu.st.state (chain ++ [root]))
     (realizedHead : AcceptedRealizedHead lu.st.state config head.root (chain ++ [root]))
-    (startCovers : HonestHeadsCover x startRoot tu (time + 1))
+    (startCovers : HonestHeadsCover x 0 ΔW startRoot tu (time + 1))
     (holds : HonestHoldsFrom x 0 ΔW root tu time)
     (T : ℕ) (low : tu ≤ T) (high : T ≤ time)
-    (covers : HonestHeadsCover x root tu T)
+    (covers : HonestHeadsCover x 0 ΔW root tu T)
     (room : .glamsterdam ≤ fork → AnchorRegistryRoom preset anchorState horizon)
     -- At each rollover the caller is read right after a tick, restarted long enough before it.
     --
@@ -695,12 +758,19 @@ theorem rootViableAt_of_checked_or_evidence_direct
       computeTimeAtSlotMs config genesisTimeMs first = .ok begin →
       ∃ i, (x.cfg i).clock u = some begin.toNat ∧ (x.cfg i).nodes u ≠ none ∧
         u ∉ (x.cfg i).crashed)
+    -- The caller restarted long enough before each of its ticks reading that start.
+    (rolloverRestarts : ∀ epoch, lu.st.state.getCurrentStoreEpoch config = .ok epoch →
+      ∀ (next : Epoch) (first : Slot) (begin : UInt64), addChecked epoch 1 = .ok next →
+      computeStartSlotAtEpoch preset next = .ok first →
+      computeTimeAtSlotMs config genesisTimeMs first = .ok begin →
+      ∀ m, x.lbl m = .tick u → (x.cfg (m + 1)).clock u = some begin.toNat →
+        RestartsBefore x 0 ΔW m u)
     -- A validator up and honest from the call epoch's first slot is up at its duties there.
     (dutiesUp : ∀ epoch, lu.st.state.getCurrentStoreEpoch config = .ok epoch →
       ∀ (epochStart : Slot) (epochBegin : UInt64),
       computeStartSlotAtEpoch preset epoch = .ok epochStart →
       computeTimeAtSlotMs config genesisTimeMs epochStart = .ok epochBegin →
-      ∀ v ∈ UpHonest x epochBegin.toNat time, ∀ slot index deadline,
+      ∀ v ∈ UpHonest x (epochBegin.toNat - ΔW) time, ∀ slot index deadline,
       assignment.committee v slot = some index →
       IsAttestationDeadline fork config genesisTimeMs slot deadline →
       computeEpochAtSlot preset slot = epoch →
@@ -711,16 +781,19 @@ theorem rootViableAt_of_checked_or_evidence_direct
         HeldStateFinalityEvidence x pre time ∨ CrossStoreJustifiedEvidence x pre time := by
   have sound := (DirectSafety.run_justified_separated pre genesis).1
   rcases callRolloverRead_or_evidence_direct pos delivery hclock hacts relays unforgeable noCut
-      slots admitted fits prompt votes anchored anchorSlot anchorBoundary
+      slots admitted fits prompt votes anchored anchorSlot anchorBoundary anchorTimeOk anchorRoom
       (anchorEpochOk ▸ signedAll) roots absent bounded parameters genesis pre heldEarly enough
       terminal ceiling scoreFits fit.seeds u n head.root room weights supply (fun _ => fit)
       rolloverReads with rollover | collision | historical
   · rcases rootViableAt_of_checked_direct x unforgeable noCut hclock hacts pre pos delivery relays
         slots admitted fits prompt votes windows fit ring incrementPositive anchored sound
-        anchorSlot anchorBoundary anchorEpochOk bounded roots absent pinned signedAll quorumDrift
+        anchorSlot anchorBoundary anchorEpochOk bounded roots absent pinned anchorTimeOk anchorRoom
+        signedAll quorumDrift
         unslashed terminal anchorGenesis parameters genesis heldEarly enough included callTick
-        callerKnown callerClock callerUpToDate slotOk beginOk timeEq headOk rollover inputs walked
-        realized realizedHead startCovers holds T low high covers room rolloverUp dutiesUp with
+        callerKnown callerClock callerRestarts callerUpToDate slotOk beginOk timeEq headOk rollover
+        inputs walked
+        realized realizedHead startCovers holds T low high covers room rolloverUp rolloverRestarts
+        dutiesUp with
       viable | collision | held | cross
     · exact .inl viable
     · exact .inr (.inl collision)
@@ -759,6 +832,7 @@ private theorem viableAt_or_alternative_of_checked_call_direct
     {u : ValidatorIndex} {n : ℕ} (callTick : x.lbl n = .tick u) {lu : Local _ _ _}
     (callerKnown : (x.cfg n).nodes u = some lu) {tu : ℕ}
     (callerClock : (x.cfg n).clock u = some tu)
+    (callerRestarts : RestartsBefore x 0 ΔW n u)
     (callerUpToDate : UpToDate config checks sources tu lu.st.view lu.st.state)
     {root : Root} {source : BeaconState preset fork}
     {slot first last : Slot} {block parent : BeaconBlock preset fork} {boost maximum : Gwei}
@@ -824,19 +898,20 @@ private theorem viableAt_or_alternative_of_checked_call_direct
     -- The Byzantine bound's window starts at the anchor epoch's first slot, the anchor block's.
     {anchorTime : UInt64}
     (anchorTimeOk : computeTimeAtSlotMs config genesisTimeMs anchorBlock.slot = .ok anchorTime)
-    (byzantine : ByzantineCountedStake x anchorEpoch anchorTime.toNat 0 time)
-    (included : TargetIncluded x time)
+    (anchorRoom : ΔW ≤ anchorTime.toNat)
+    (byzantine : ByzantineCountedStake x anchorEpoch (anchorTime.toNat - ΔW) 0 time)
+    (included : TargetIncluded x 0 ΔW time)
     (quorumDrift : QuorumDriftWithin x horizon time)
     (anchorGenesis : secondsToMilliseconds anchorState.genesisTime = genesisTimeMs)
     (incrementPositive : 0 < preset.EFFECTIVE_BALANCE_INCREMENT.toNat)
     {fcr : FastConfirmationStore} {startRoot : Root} {chain later : List Root}
     (headOk : lu.st.state.getHead config = .ok head)
-    (inputs : CallCheckpointInputs x margin anchor.finalizedCheckpoint.root u n fcr
+    (inputs : CallCheckpointInputs x 0 ΔW margin anchor.finalizedCheckpoint.root u n fcr
       head startRoot root time)
     (walked : lu.st.state.getAncestorRoots head.root startRoot = .ok (chain ++ root :: later))
     (realized : AcceptedRealizedRecent lu.st.state (chain ++ [root]))
     (realizedHead : AcceptedRealizedHead lu.st.state config head.root (chain ++ [root]))
-    (startCovers : HonestHeadsCover x startRoot tu (time + 1))
+    (startCovers : HonestHeadsCover x 0 ΔW startRoot tu (time + 1))
     (ceiling : CheckpointStakeCeiling x (2 * 10 ^ 17) time)
     (scoreFits : config.ProposerScoreFits preset (2 * 10 ^ 17))
     (room : .glamsterdam ≤ fork → AnchorRegistryRoom preset anchorState horizon)
@@ -862,18 +937,25 @@ private theorem viableAt_or_alternative_of_checked_call_direct
       computeTimeAtSlotMs config genesisTimeMs first = .ok begin →
       ∃ i, (x.cfg i).clock u = some begin.toNat ∧ (x.cfg i).nodes u ≠ none ∧
         u ∉ (x.cfg i).crashed)
+    -- The caller restarted long enough before each of its ticks reading that start.
+    (rolloverRestarts : ∀ epoch, lu.st.state.getCurrentStoreEpoch config = .ok epoch →
+      ∀ (next : Epoch) (first : Slot) (begin : UInt64), addChecked epoch 1 = .ok next →
+      computeStartSlotAtEpoch preset next = .ok first →
+      computeTimeAtSlotMs config genesisTimeMs first = .ok begin →
+      ∀ m, x.lbl m = .tick u → (x.cfg (m + 1)).clock u = some begin.toNat →
+        RestartsBefore x 0 ΔW m u)
     -- A validator up and honest from the call epoch's first slot is up at its duties there.
     (dutiesUp : ∀ epoch, lu.st.state.getCurrentStoreEpoch config = .ok epoch →
       ∀ (epochStart : Slot) (epochBegin : UInt64),
       computeStartSlotAtEpoch preset epoch = .ok epochStart →
       computeTimeAtSlotMs config genesisTimeMs epochStart = .ok epochBegin →
-      ∀ v ∈ UpHonest x epochBegin.toNat time, ∀ slot index deadline,
+      ∀ v ∈ UpHonest x (epochBegin.toNat - ΔW) time, ∀ slot index deadline,
       assignment.committee v slot = some index →
       IsAttestationDeadline fork config genesisTimeMs slot deadline →
       computeEpochAtSlot preset slot = epoch →
       ∃ i, (x.cfg i).clock v = some deadline ∧ (x.cfg i).nodes v ≠ none ∧
         v ∉ (x.cfg i).crashed) :
-    ((∀ T, tu ≤ T → T ≤ time → HonestHeadsCover x root tu T →
+    ((∀ T, tu ≤ T → T ≤ time → HonestHeadsCover x 0 ΔW root tu T →
       RootViableAt x 0 ΔW root tu T (computeEpochAtSlot preset slot)) ∧
       HonestHeadsExist x 0 ΔW tu time) ∨
       HonestCollision x time ∨ HistoricalDirectSafetyEvidence x pre time ∨
@@ -904,12 +986,14 @@ private theorem viableAt_or_alternative_of_checked_call_direct
     omega
   have signedAll := justifiedHonestlySigned_direct x hclock hacts anchored anchorSlot anchorHeader
     anchorZero slots parameters delay genesis pre roots absent heldEarly bounded enough terminal
-    afterAnchor anchorOrdered byzantine
+    afterAnchor ((Nat.sub_le _ _).trans anchorOrdered) byzantine
   -- Every honest store has a head, unless stores collide or historical evidence holds.
-  have signed : JustifiedHonestlySigned x anchor.justifiedCheckpoint.epoch 0 time :=
+  have signed : JustifiedHonestlySigned x anchor.justifiedCheckpoint.epoch
+      (anchorTime.toNat - ΔW) 0 time :=
     anchorEpochOk ▸ signedAll
   rcases honestHeadsExist_or_evidence_of_gated_direct pos delivery hclock hacts relays
-      unforgeable noCut slots admitted fits prompt votes anchored anchorSlot anchorBoundary signed
+      unforgeable noCut slots admitted fits prompt votes anchored anchorSlot anchorBoundary
+      anchorTimeOk anchorRoom signed
       roots absent bounded parameters genesis pre heldEarly enough terminal ceiling scoreFits
       fit.seeds room weights supply (fun _ => fit) tu with
     exist | collision | evidence
@@ -982,11 +1066,13 @@ private theorem viableAt_or_alternative_of_checked_call_direct
   refine .inl ⟨fun T low high covers => ?_, exist⟩
   exact (rootViableAt_of_checked_or_evidence_direct x unforgeable noCut hclock hacts pre pos
       delivery relays slots admitted fits prompt votes windows fit ring incrementPositive anchored
-      anchorSlot anchorBoundary anchorEpochOk bounded roots absent pinned signedAll quorumDrift
+      anchorSlot anchorBoundary anchorEpochOk bounded roots absent pinned anchorTimeOk anchorRoom
+      signedAll quorumDrift
       unslashed terminal anchorGenesis parameters genesis heldEarly enough included ceiling
-      scoreFits weights supply callTick callerKnown callerClock callerUpToDate slotOk beginOk rfl
+      scoreFits weights supply callTick callerKnown callerClock callerRestarts callerUpToDate
+      slotOk beginOk rfl
       headOk inputs walked realized realizedHead startCovers holds T low high covers room
-      rolloverReads rolloverUp dutiesUp).resolve_right
+      rolloverReads rolloverUp rolloverRestarts dutiesUp).resolve_right
     (not_or.mpr ⟨collide, not_or.mpr ⟨historicalEvidence, not_or.mpr ⟨heldEvidence,
       crossJustified⟩⟩⟩)
 
