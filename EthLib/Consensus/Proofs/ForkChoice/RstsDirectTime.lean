@@ -83,24 +83,118 @@ def HeldBlockStateRootsNonzero
   ∀ w k l t, (x.cfg k).nodes w = some l → (x.cfg k).clock w = some t → t ≤ last →
     HeldStateRootsNonzero l.st.state
 
+/-- Every restart of a validator is long enough before each of its ticks at slot starts.
+
+The slot starts are those after `since`, up to `t`.
+
+The tick is one where its clock reads the slot start right after it. -/
+def RestartsFromSlots
+    (x : Framework.RealStsMulticastMultisetLog.Exec
+      (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
+    (GST ΔW : ℕ) (w : ValidatorIndex) (since t : ℕ) : Prop :=
+  ∀ slot (start : UInt64), computeTimeAtSlotMs config genesisTimeMs slot = .ok start →
+    since < start.toNat → start.toNat ≤ t → ∀ j, x.lbl j = .tick w →
+    (x.cfg (j + 1)).clock w = some start.toNat → RestartsBefore x GST ΔW j w
+
+/-- A validator is up at each slot start after `since`, up to `t`.
+
+At each such slot start, its clock reads it at a step where it is known and not crashed. -/
+def UpAtSlotStarts
+    (x : Framework.RealStsMulticastMultisetLog.Exec
+      (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
+    (w : ValidatorIndex) (since t : ℕ) : Prop :=
+  ∀ slot (start : UInt64), computeTimeAtSlotMs config genesisTimeMs slot = .ok start →
+    since < start.toNat → start.toNat ≤ t →
+    ∃ i, (x.cfg i).clock w = some start.toNat ∧ (x.cfg i).nodes w ≠ none ∧ w ∉ (x.cfg i).crashed
+
+/-- A receiver read right after its tick `k`, its clock reading `T`, is steady since `since`.
+
+Its restarts were long enough before that tick and before its ticks at slot starts after `since`.
+
+It came online by `since`, and is up at each slot start after `since`, up to `T`. -/
+def ReceiverCondition
+    (x : Framework.RealStsMulticastMultisetLog.Exec
+      (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
+    (GST ΔW : ℕ) (w : ValidatorIndex) (since k T : ℕ) : Prop :=
+  RestartsBefore x GST ΔW k w ∧ RestartsFromSlots x GST ΔW w since T ∧
+    (∃ o t₁, ComesOnlineAt x w o t₁ ∧ t₁ ≤ since) ∧ UpAtSlotStarts x w since T
+
 /-- Every up-to-date honest head descends from the root throughout the half-open time interval.
 
 The time of a store is the reading of its validator's own clock at that step.
 
-Its validator's restarts were long enough before the last tick before that step. -/
+Its validator meets the receiver condition since `since` at the last tick before that step. -/
 def HonestHeadsCover
     (x : Framework.RealStsMulticastMultisetLog.Exec
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
-    (GST ΔW : ℕ) (root : Root) (first last : ℕ) : Prop :=
+    (GST ΔW : ℕ) (root : Root) (since first last : ℕ) : Prop :=
   ∀ earlier, first ≤ earlier → earlier < last → ∀ a i l t hd,
     (x.cfg i).nodes a = some l → (x.cfg i).clock a = some t → t = earlier →
-    -- The last tick before the step, which left its store, is long enough after its restarts.
+    -- The last tick before the step, which left its store, meets the receiver condition.
     (∀ m < i, x.lbl m = .tick a → (∀ j, m < j → j < i → x.lbl j ≠ .tick a) →
       ∀ lm, (x.cfg (m + 1)).nodes a = some lm → (x.cfg (m + 1)).clock a = some t →
-      lm.st.state = l.st.state → lm.st.view ⊆ l.st.view → RestartsBefore x GST ΔW m a) →
+      lm.st.state = l.st.state → lm.st.view ⊆ l.st.view → ReceiverCondition x GST ΔW a since m t) →
     UpToDate config checks sources t l.st.view l.st.state →
     l.st.state.getHead config = .ok hd →
     l.st.state.isAncestor hd ⟨root, .pending⟩ = .ok true
+
+/-- A later `since` asks less: the condition since `since` gives it since any later `since'`. -/
+theorem ReceiverCondition.mono_since
+    {x : Framework.RealStsMulticastMultisetLog.Exec
+      (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor)}
+    {GST ΔW : ℕ} {w : ValidatorIndex} {since since' k T : ℕ} (le : since ≤ since')
+    (cond : ReceiverCondition x GST ΔW w since k T) : ReceiverCondition x GST ΔW w since' k T := by
+  obtain ⟨a, b, ⟨o, t₁, online, started⟩, d⟩ := cond
+  exact ⟨a, fun slot start ok after high => b slot start ok (by omega) high,
+    ⟨o, t₁, online, by omega⟩, fun slot start ok after high => d slot start ok (by omega) high⟩
+
+/-- The condition at a tick is the condition at the last tick before the step right after it. -/
+theorem ReceiverCondition.after_tick
+    {x : Framework.RealStsMulticastMultisetLog.Exec
+      (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor)}
+    {GST ΔW : ℕ} {u : ValidatorIndex} {since n t : ℕ} {store : Store preset fork}
+    {view : Set (Message preset fork)}
+    (tick : x.lbl n = .tick u) (cond : ReceiverCondition x GST ΔW u since n t) :
+    ∀ m < n + 1, x.lbl m = .tick u → (∀ j, m < j → j < n + 1 → x.lbl j ≠ .tick u) →
+      ∀ lm : Framework.RealStsMulticastMultisetLog.Local _ _ _,
+        (x.cfg (m + 1)).nodes u = some lm → (x.cfg (m + 1)).clock u = some t →
+        lm.st.state = store → lm.st.view ⊆ view → ReceiverCondition x GST ΔW u since m t := by
+  intro m lt _ none _ _ _ _ _
+  have same : m = n := by
+    by_contra differ
+    exact none n (by omega) (by omega) tick
+  subst same
+  exact cond
+
+/-- Restarts before the slot-start ticks of an interval give them for each subinterval. -/
+theorem RestartsFromSlots.mono
+    {x : Framework.RealStsMulticastMultisetLog.Exec
+      (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor)}
+    {GST ΔW : ℕ} {w : ValidatorIndex} {since since' t t' : ℕ}
+    (restarts : RestartsFromSlots x GST ΔW w since t) (lower : since ≤ since') (upper : t' ≤ t) :
+    RestartsFromSlots x GST ΔW w since' t' :=
+  fun slot start ok after high => restarts slot start ok (by omega) (by omega)
+
+/-- Up at the slot starts of an interval gives up at the slot starts of each subinterval. -/
+theorem UpAtSlotStarts.mono
+    {x : Framework.RealStsMulticastMultisetLog.Exec
+      (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor)}
+    {w : ValidatorIndex} {since since' t t' : ℕ} (up : UpAtSlotStarts x w since t)
+    (lower : since ≤ since') (upper : t' ≤ t) : UpAtSlotStarts x w since' t' :=
+  fun slot start ok after high => up slot start ok (by omega) (by omega)
+
+/-- The cover since a later `since` gives the cover since an earlier one, on a subinterval. -/
+theorem HonestHeadsCover.mono
+    {x : Framework.RealStsMulticastMultisetLog.Exec
+      (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor)}
+    {GST ΔW : ℕ} {root : Root} {since since' first first' last last' : ℕ}
+    (cover : HonestHeadsCover x GST ΔW root since' first last) (earlier : since ≤ since')
+    (lower : first ≤ first') (upper : last' ≤ last) :
+    HonestHeadsCover x GST ΔW root since first' last' :=
+  fun t low high a i l t' hd known clock atTime cond upToDate headOk =>
+    cover t (lower.trans low) (Nat.lt_of_lt_of_le high upper) a i l t' hd known clock atTime
+      (fun m lt tick none lm knownM clockM same sub =>
+        (cond m lt tick none lm knownM clockM same sub).mono_since earlier) upToDate headOk
 
 /-- Every held honest state is before the next fork while its store's clock reads at most the time.
 -/

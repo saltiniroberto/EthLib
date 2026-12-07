@@ -468,7 +468,7 @@ theorem receiverWindowExitsNear_of_sourceOnParentChain_direct
     (anchorSlot : anchorBlock.slot = anchorState.slot)
     -- The bound needs a seed lookahead of at least three.
     (positive : 0 < preset.SLOTS_PER_EPOCH.toNat) (fixedWindow : preset.SeedLookaheadAtLeastThree)
-    {ΔW time : ℕ} {u : ValidatorIndex} {n : ℕ}
+    {ΔW since time : ℕ} {u : ValidatorIndex} {n : ℕ}
     {lu : Framework.RealStsMulticastMultisetLog.Local _ _ _}
     (callerKnown : (x.cfg n).nodes u = some lu) {tu : ℕ}
     (callerClock : (x.cfg n).clock u = some tu) (callerTime : tu ≤ time)
@@ -483,9 +483,9 @@ theorem receiverWindowExitsNear_of_sourceOnParentChain_direct
     (firstOk : addChecked parent.slot 1 = .ok first)
     -- The bound needs a checkpoint at most two epochs before the parent.
     (onChain : SourceOnParentChain lu.st.state checkpoint block.parentRoot parent)
-    (parentCovers : HonestHeadsCover x 0 ΔW block.parentRoot tu (time + 1)) :
+    (parentCovers : HonestHeadsCover x 0 ΔW block.parentRoot since tu (time + 1)) :
     ReceiverWindowExitsNearWith x ΔW (computeEpochAtSlot preset parent.slot) source first
-        tu time (exitReserveNear source) ∨
+        since tu time (exitReserveNear source) ∨
       HonestCollision x time := by
   -- The honest stores by the horizon agree on their blocks, or two of them collide.
   rcases blocksAgree_or_collision_direct x time with agree | collision

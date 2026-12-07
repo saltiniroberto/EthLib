@@ -57,11 +57,11 @@ The reserve reads the call's pulled-up head state, its current target block's an
 
 The store read is the caller's own, at the call's step.
 
-The counted validators are up and honest throughout the window from `first` to `last`. -/
+The counted validators are up and honest from `first` to `last`, up at slot starts after `since`. -/
 def ReservedTargetVotes
     (x : Framework.RealStsMulticastMultisetLog.Exec
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
-    (first last : ℕ) (margin : ℕ) (u : ValidatorIndex) (n : ℕ) (head : Root) : Prop :=
+    (since first last : ℕ) (margin : ℕ) (u : ValidatorIndex) (n : ℕ) (head : Root) : Prop :=
   ∀ l, (x.cfg n).nodes u = some l →
   ∀ (pulled anc fin : BeaconState preset fork) (target : Checkpoint),
     l.st.state.getPulledUpHeadState config head = .ok pulled →
@@ -70,6 +70,6 @@ def ReservedTargetVotes
     (getCurrentEpoch anchorState < anc.finalizedCheckpoint.epoch →
       l.st.state.blockStates[anc.finalizedCheckpoint.root]? = some fin) →
     (anc.finalizedCheckpoint.epoch ≤ getCurrentEpoch anchorState → fin = anchorState) →
-    HonestTargetVotes x first last (margin + pinReserve config pulled anc fin) u n head
+    HonestTargetVotes x since first last (margin + pinReserve config pulled anc fin) u n head
 
 end EthLib.Consensus.Models.Network.Direct

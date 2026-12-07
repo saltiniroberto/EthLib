@@ -77,7 +77,7 @@ private theorem exists_attestation_of_latestMessages_direct
 open Classical in
 /-- The bounds on stake that buy the honest count of a head, read in a store at a step.
 
-The honest validators are those up and honest throughout the window from `first` to `last`.
+The honest validators are up and honest from `first` to `last`, up at slot starts after `since`.
 
 The Byzantine validators are the others, as are the dishonest outside voters.
 
@@ -85,7 +85,7 @@ The store read is the validator's own, at a step where it is known. -/
 def TargetCountBounds
     (x : Framework.RealStsMulticastMultisetLog.Exec
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
-    (first last : ℕ) (margin : ℕ) (u : ValidatorIndex) (n : ℕ) (head : Root) : Prop :=
+    (since first last : ℕ) (margin : ℕ) (u : ValidatorIndex) (n : ℕ) (head : Root) : Prop :=
   ∀ l, (x.cfg n).nodes u = some l →
   ∀ (state : BeaconState preset fork) (total soFar : Gwei) (slot epochStart lastSlot : Slot)
     (participants : Std.TreeSet ValidatorIndex),
@@ -101,7 +101,8 @@ def TargetCountBounds
     --
     -- Those members are in the committees of the epoch so far.
     ByzantineStakeAtMost (fun v => balanceAt state v.toNat)
-      (Store.activeMembers state participants) (UpHonest x first last)
+      (Store.activeMembers state participants)
+      {v | v ∈ UpHonest x first last ∧ UpAtSlotStarts x v since last}
       config.CONFIRMATION_BYZANTINE_THRESHOLD.toNat 100 ∧
     -- The honest validators of the slots still to come hold what the rule counts for them.
     --
@@ -110,7 +111,7 @@ def TargetCountBounds
         (100 - config.CONFIRMATION_BYZANTINE_THRESHOLD.toNat)) + margin ≤
       3 * stake (fun v => balanceAt state v.toNat)
         {v ∈ ((unslashedActiveBalances state).map (·.1)).toFinset |
-          v ∉ participants ∧ v ∈ UpHonest x first last}
+          v ∉ participants ∧ v ∈ UpHonest x first last ∧ UpAtSlotStarts x v since last}
 
 /-- A bound on the Byzantine stake gives the honest count of the head of a known store.
 
@@ -139,10 +140,10 @@ theorem honestTargetVotes_of_byzantineStakeAtMost_direct
     {lu : Framework.RealStsMulticastMultisetLog.Local _ _ _}
     (callerKnown : (x.cfg n).nodes u = some lu) {tu : ℕ}
     (callerClock : (x.cfg n).clock u = some tu) (bounded : tu ≤ limit)
-    {first last : ℕ} (ordered : first ≤ last) (within : tu ≤ last)
+    {since first last : ℕ} (ordered : first ≤ last) (within : tu ≤ last)
     {head : Root} (headOk : ∃ node, lu.st.state.getHead config = .ok node ∧ node.root = head)
-    (bounds : TargetCountBounds x first last margin u n head) :
-    HonestTargetVotes x first last margin u n head := by
+    (bounds : TargetCountBounds x since first last margin u n head) :
+    HonestTargetVotes x since first last margin u n head := by
   classical
   intro l t known _ state support target slot epochStart lastSlot participants stateOk supportOk
     targetOk slotOk startOk lastOk participantsOk
@@ -155,6 +156,9 @@ theorem honestTargetVotes_of_byzantineStakeAtMost_direct
   obtain rfl := Except.ok.inj (lastOk'.symm.trans lastOk)
   obtain ⟨byzantine, remaining⟩ := bounds lu callerKnown state total soFar slot epochStart'
     lastSlot' participants stateOk totalOk slotOk startOk lastOk soFarOk participantsOk
+  -- The honest validators are those up and honest in the window, up at its slot starts.
+  set good : Set ValidatorIndex :=
+    {v | v ∈ UpHonest x first last ∧ UpAtSlotStarts x v since last} with goodDef
   have aligned := ((reachable_direct x (fun _ => Store.Reachable.anchor anchored) n u lu
     callerKnown).1).getPulledUpHeadState_aligned sound maxAligned stateOk
   -- Each equivocator that the store lists is corrupted at the store's step.
@@ -166,8 +170,8 @@ theorem honestTargetVotes_of_byzantineStakeAtMost_direct
   have callTime : x.stamp n ≤ last :=
     (tick_at_real_time x hclock hacts callerClock callTick).2.trans (by exact_mod_cast within)
   -- So each equivocator is outside the window's honest set.
-  have dishonest : ∀ v ∈ lu.st.state.equivocatingIndices, v ∉ UpHonest x first last :=
-    fun v member honest => UpHonest.not_adv honest ordered callTime (corrupted v member)
+  have dishonest : ∀ v ∈ lu.st.state.equivocatingIndices, v ∉ good :=
+    fun v member honest => UpHonest.not_adv honest.1 ordered callTime (corrupted v member)
   obtain ⟨counted, countedOk, _, scoreEq⟩ :=
     Store.getCurrentTargetScore_eq_stake stateOk targetOk totalOk scoreOk
   let scored := counted.toFinset.filter fun index => (match
@@ -177,8 +181,8 @@ theorem honestTargetVotes_of_byzantineStakeAtMost_direct
         (lu.st.state.getCheckpointForBlock message.root
           (getLatestMessageEpoch preset message)).toOption = some target)) = true
   let outside := {v ∈ ((unslashedActiveBalances state).map (·.1)).toFinset |
-    v ∉ participants ∧ v ∈ UpHonest x first last}
-  let honest := scored.filter (· ∈ UpHonest x first last)
+    v ∉ participants ∧ v ∈ UpHonest x first last ∧ UpAtSlotStarts x v since last}
+  let honest := scored.filter (· ∈ good)
   have totalRead := totalOk
   simp only [getTotalActiveBalance, bind_ok_iff] at totalRead
   obtain ⟨active, activeOk, _⟩ := totalRead
@@ -240,16 +244,16 @@ theorem honestTargetVotes_of_byzantineStakeAtMost_direct
       fun _ member => Store.mem_activeMembers.mp member)
       (fun _ _ => Nat.mod_eq_zero_of_dvd
         (dvd_balanceAt_of_aligned aligned (Nat.dvd_of_mod_eq_zero increment) _))
-  have badIn : scored.filter (· ∉ UpHonest x first last) ∪
+  have badIn : scored.filter (· ∉ good) ∪
       lu.st.state.equivocatorsOf state participants ⊆
-      (Store.activeMembers state participants).filter (· ∉ UpHonest x first last) := by
+      (Store.activeMembers state participants).filter (· ∉ good) := by
     intro v member
     rcases Finset.mem_union.mp member with member | member
     · exact Finset.mem_filter.mpr ⟨scoredIn (Finset.mem_filter.mp member).1,
         (Finset.mem_filter.mp member).2⟩
     · have parts := Finset.mem_filter.mp member
       exact Finset.mem_filter.mpr ⟨parts.1, dishonest v parts.2⟩
-  have apart : Disjoint (scored.filter (· ∉ UpHonest x first last))
+  have apart : Disjoint (scored.filter (· ∉ good))
       (lu.st.state.equivocatorsOf state participants) := by
     apply Finset.disjoint_left.mpr
     intro v member equiv
@@ -258,18 +262,18 @@ theorem honestTargetVotes_of_byzantineStakeAtMost_direct
   have badBound := stake_mono (w := fun v => balanceAt state v.toNat) badIn
   rw [stake, Finset.sum_union apart, ← stake, ← stake, equivocationEq] at badBound
   have byzantineBound : 100 * stake (fun v => balanceAt state v.toNat)
-      ((Store.activeMembers state participants).filter (· ∉ UpHonest x first last)) ≤
+      ((Store.activeMembers state participants).filter (· ∉ good)) ≤
       config.CONFIRMATION_BYZANTINE_THRESHOLD.toNat *
         stake (fun v => balanceAt state v.toNat) (Store.activeMembers state participants) := by
     have bound := byzantine.2
-    simpa using bound
+    simpa [goodDef] using bound
   have badLe : stake (fun v => balanceAt state v.toNat)
-      (scored.filter (· ∉ UpHonest x first last)) ≤ adversary.toNat := by
+      (scored.filter (· ∉ good)) ≤ adversary.toNat := by
     nlinarith
   have splitStake : stake (fun v => balanceAt state v.toNat) honest +
-      stake (fun v => balanceAt state v.toNat) (scored.filter (· ∉ UpHonest x first last)) =
+      stake (fun v => balanceAt state v.toNat) (scored.filter (· ∉ good)) =
       stake (fun v => balanceAt state v.toNat) scored := by
-    have := Finset.sum_filter_add_sum_filter_not scored (· ∈ UpHonest x first last)
+    have := Finset.sum_filter_add_sum_filter_not scored (· ∈ good)
       (fun v => balanceAt state v.toNat)
     simpa [stake, honest] using this
   have outsideActive : ∀ v ∈ outside,
@@ -299,9 +303,10 @@ theorem honestTargetVotes_of_byzantineStakeAtMost_direct
       obtain ⟨message, latest, _, checkpointOk⟩ := scoredMessage v scoredMem
       obtain ⟨_, _, _, signs⟩ :=
         exists_attestation_of_latestMessages_direct x anchored callerKnown latest checkpointOk
-      exact ⟨honestMem, countedActive v
+      exact ⟨honestMem.1, honestMem.2, countedActive v
         (List.mem_toFinset.mp (Finset.mem_filter.mp scoredMem).1), Or.inl signs⟩
-    · exact ⟨(Finset.mem_filter.mp member).2.2, outsideActive v member,
+    · exact ⟨(Finset.mem_filter.mp member).2.2.1, (Finset.mem_filter.mp member).2.2.2,
+        outsideActive v member,
         Or.inr (Finset.mem_filter.mp member).2.1⟩
   · have unionStake : stake (fun v => balanceAt state v.toNat) (honest ∪ outside) =
         stake (fun v => balanceAt state v.toNat) honest +
@@ -594,13 +599,14 @@ theorem justifiedSigned_at_direct
 The stores are read right after ticks of their own, their clocks within the interval.
 
 The signer is up and honest throughout the Byzantine bound's window, which ends at the last time.
--/
+
+It is up at each slot start after `since`, up to the last time. -/
 theorem justifiedHonestlySigned_direct
     (x : Framework.RealStsMulticastMultisetLog.Exec
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
     (hclock : Framework.RealStsMulticastMultisetLog.ClockAtTime x.toObservedRun)
     (hacts : Framework.RealStsMulticastMultisetLog.ActsWithinSkew 0 x.toObservedRun)
-    {g : ForkedBeaconState preset} {epoch horizon : Epoch} {windowFirst first last : ℕ}
+    {g : ForkedBeaconState preset} {epoch horizon : Epoch} {windowFirst since first last : ℕ}
     (anchored : getForkchoiceStore config anchorState anchorBlock = .ok anchor)
     (anchorSlot : anchorBlock.slot = anchorState.slot)
     -- The anchor's latest header must be the anchor block's, with a zero state root.
@@ -631,8 +637,8 @@ theorem justifiedHonestlySigned_direct
     --
     -- Its window ends at the last time, and starts no later.
     (ordered : windowFirst ≤ last)
-    (byzantine : ByzantineCountedStake x epoch windowFirst first last) :
-    JustifiedHonestlySigned x epoch windowFirst first last := by
+    (byzantine : ByzantineCountedStake x epoch windowFirst since first last) :
+    JustifiedHonestlySigned x epoch windowFirst since first last := by
   classical
   intro w k l t slot tick known clock low high upToDate slotOk later
   -- The store's tick is taken at the real time of its reading, within the window.
@@ -649,14 +655,14 @@ theorem justifiedHonestlySigned_direct
   obtain ⟨v, honest, m, sent, data, signed, target, before⟩ := justifiedSigned_at_core x anchored
     anchorSlot anchorHeader anchorZero slots parameters delay genesis pre roots absent heldEarly
     bounded enough terminal afterAnchor known clock high slotOk later
-    (· ∈ UpHonest x windowFirst last)
+    (fun v => v ∈ UpHonest x windowFirst last ∧ UpAtSlotStarts x v since last)
     fun root base state total held shape _ epochLt _ _ _ totalOk => by
       have bound := byzantine w (k + 1) l t state total known clock low high upToDate
         ⟨root, base, held, shape.imp id fun ⟨slot, childRoot, child, found, parent, le, ok⟩ =>
           ⟨checks, slot, childRoot, child, found, parent, le, ok⟩⟩ epochLt totalOk
       simpa using bound
-  exact ⟨v, honest, k + 1, UpHonest.not_adv honest ordered tickTime, le_rfl, m, sent, data, signed,
-    target, before⟩
+  exact ⟨v, honest.1, honest.2, k + 1, UpHonest.not_adv honest.1 ordered tickTime, le_rfl, m, sent,
+    data, signed, target, before⟩
 
 /-! ## Honest supporters of a confirmed block -/
 
@@ -847,7 +853,7 @@ theorem mem_supportersOf_of_latest_signed_direct
     (counted : v ∉ lw.st.state.equivocatingIndices)
     (upToDate : UpToDate config checks sources tw lw.st.view lw.st.state) (bounded : tw ≤ last)
     {due : UInt64} (dueOk : getAttestationDueMs config fork = .ok due)
-    (inSlot : due < config.SLOT_DURATION_MS) {ΔW first : ℕ}
+    (inSlot : due < config.SLOT_DURATION_MS) {ΔW since first : ℕ}
     (fresh : ∀ (attestation : Attestation preset fork) (signedIn : Message preset fork)
       (startTime : UInt64), message = LatestMessage.ofAttestation attestation →
       signedIn ∈ lw.st.view → (v, attestation.data) ∈ statements config checks anchorState
@@ -859,7 +865,8 @@ theorem mem_supportersOf_of_latest_signed_direct
       (x.cfg n).nodes u = some l → (x.cfg n).clock u = some t → t = earlier →
       (∀ m < n, x.lbl m = .tick u → (∀ j, m < j → j < n → x.lbl j ≠ .tick u) →
         ∀ lm, (x.cfg (m + 1)).nodes u = some lm → (x.cfg (m + 1)).clock u = some t →
-        lm.st.state = l.st.state → lm.st.view ⊆ l.st.view → RestartsBefore x 0 ΔW m u) →
+        lm.st.state = l.st.state → lm.st.view ⊆ l.st.view →
+        ReceiverCondition x 0 ΔW u since m t) →
       UpToDate config checks sources t l.st.view l.st.state →
       l.st.state.getHead config = .ok head → l.st.state.isAncestor head ⟨root, .pending⟩ = .ok true)
     {rootBlock : BeaconBlock preset fork} (known : lw.st.state.blocks[root]? = some rootBlock)
@@ -868,8 +875,8 @@ theorem mem_supportersOf_of_latest_signed_direct
     (tick : x.lbl k = .tick w)
     (clocks : Framework.RealStsMulticastMultisetLog.ClockAtTime x.toObservedRun)
     (acts : Framework.RealStsMulticastMultisetLog.ActsWithinSkew 0 x.toObservedRun)
-    -- The signer's restarts are long enough before its signings with a reading in the window.
-    (signerRestarts : ∀ n (l : Framework.RealStsMulticastMultisetLog.Local _ _ _) t data,
+    -- The signer meets the receiver condition before its signings with a reading in the window.
+    (signerCondition : ∀ n (l : Framework.RealStsMulticastMultisetLog.Local _ _ _) t data,
         (x.cfg n).nodes v = some l → (x.cfg n).clock v = some t →
         MaySign config checks sources anchorState anchorBlock assignment genesisTimeMs v t
           l.st.view l.st.state data →
@@ -877,7 +884,8 @@ theorem mem_supportersOf_of_latest_signed_direct
         ∀ m < n, x.lbl m = .tick v → (∀ j, m < j → j < n → x.lbl j ≠ .tick v) →
           ∀ lm : Framework.RealStsMulticastMultisetLog.Local _ _ _,
             (x.cfg (m + 1)).nodes v = some lm → (x.cfg (m + 1)).clock v = some t →
-            lm.st.state = l.st.state → lm.st.view ⊆ l.st.view → RestartsBefore x 0 ΔW m v) :
+            lm.st.state = l.st.state → lm.st.view ⊆ l.st.view →
+            ReceiverCondition x 0 ΔW v since m t) :
     v ∈ lw.st.state.supportersOf state ⟨root, .pending⟩ ∨ HonestCollision x last := by
   rcases blocksAgree_or_collision_direct x last with agree | collision
   swap
@@ -896,7 +904,7 @@ theorem mem_supportersOf_of_latest_signed_direct
   obtain ⟨n, earlier, lv, tv, signerKnown, signerClock, duty⟩ :=
     exists_maySign_of_signed_direct x unforgeable (view_subset_sentOf x receiverKnown seen) signed
       honestAfter
-  have signerAt := signerRestarts n lv tv _ signerKnown signerClock duty
+  have signerAt := signerCondition n lv tv _ signerKnown signerClock duty
   obtain ⟨committee, _, deadline, genesis, current, honestData, _⟩ := duty
   obtain ⟨startTime, due', startOk, dueOk', timeEq⟩ := deadline
   have dueEq := Except.ok.inj (dueOk'.symm.trans dueOk)

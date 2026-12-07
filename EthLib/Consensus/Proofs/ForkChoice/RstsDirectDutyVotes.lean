@@ -70,15 +70,15 @@ theorem WindowMarginDriftNear.of_le_direct
 theorem NearJustifiedReadsSource.of_le_direct
     {x : Framework.RealStsMulticastMultisetLog.Exec
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor)}
-    {parentRoot : Root} {parent : BeaconBlock preset fork} {u : ValidatorIndex}
-    {call last earlier : ℕ} {checkpoint : Checkpoint} {bound : Epoch}
-    (reads : NearJustifiedReadsSource x parentRoot parent u call last checkpoint bound)
+    {ΔW : ℕ} {parentRoot : Root} {parent : BeaconBlock preset fork} {u : ValidatorIndex}
+    {since call last earlier : ℕ} {checkpoint : Checkpoint} {bound : Epoch}
+    (reads : NearJustifiedReadsSource x ΔW parentRoot parent u since call last checkpoint bound)
     (le : earlier ≤ last) (clear : ¬HonestCollision x last) :
-    NearJustifiedReadsSource x parentRoot parent u call earlier checkpoint bound :=
-  fun tu callClock w k l t head epoch known clock low high upToDate headOk parentOk descends
-    epochOk near boundLe =>
-    .inl ((reads tu callClock w k l t head epoch known clock low (high.trans le) upToDate headOk
-      parentOk descends epochOk near boundLe).resolve_right clear)
+    NearJustifiedReadsSource x ΔW parentRoot parent u since call earlier checkpoint bound :=
+  fun tu callClock w k l t head epoch known clock low high condition upToDate headOk parentOk
+    descends epochOk near boundLe =>
+    .inl ((reads tu callClock w k l t head epoch known clock low (high.trans le) condition
+      upToDate headOk parentOk descends epochOk near boundLe).resolve_right clear)
 
 /-- Processing through a time supplies processing through every earlier time. -/
 theorem Prompt.of_le_direct

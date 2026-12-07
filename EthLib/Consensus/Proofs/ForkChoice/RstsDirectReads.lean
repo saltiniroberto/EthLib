@@ -142,7 +142,7 @@ theorem ancestor_head_of_window_margin_direct
     (anchorStore : getForkchoiceStore config anchorState anchorBlock = .ok anchor)
     (_hclock : Framework.RealStsMulticastMultisetLog.ClockAtTime x.toObservedRun)
     (_hacts : Framework.RealStsMulticastMultisetLog.ActsWithinSkew 0 x.toObservedRun)
-    {last n call windowFirst : ℕ} {u : ValidatorIndex} {root : Root}
+    {ΔW since last n call windowFirst : ℕ} {u : ValidatorIndex} {root : Root}
     {block parent : BeaconBlock preset fork}
     {caller : ValidatorIndex} {lc : Framework.RealStsMulticastMultisetLog.Local _ _ _}
     (callerKnown : (x.cfg call).nodes caller = some lc) {tc : ℕ}
@@ -151,6 +151,13 @@ theorem ancestor_head_of_window_margin_direct
     (receiverTick : x.lbl n = .tick u) {lu : Framework.RealStsMulticastMultisetLog.Local _ _ _}
     (receiverKnown : (x.cfg (n + 1)).nodes u = some lu) {tu : ℕ}
     (receiverClock : (x.cfg (n + 1)).clock u = some tu) (time : tu ≤ last)
+    -- The receiver's tick is long enough after its restarts.
+    (receiverRestarts : RestartsBefore x 0 ΔW n u)
+    -- It came online by `since`, and is up at each slot start after it, up to its reading.
+    {o t₀ : ℕ} (receiverOnline : ComesOnlineAt x u o t₀) (receiverStarted : t₀ ≤ since)
+    (receiverUp : UpAtSlotStarts x u since tu)
+    -- It is restarted long enough before its ticks at those slot starts.
+    (receiverRestartsAt : RestartsFromSlots x 0 ΔW u since tu)
     (anchorSlot : anchorBlock.slot ≤ anchorState.slot)
     (absent : AnchorParentAbsent x last)
     {head : ForkChoiceNode} {state : BeaconState preset fork}
@@ -166,7 +173,8 @@ theorem ancestor_head_of_window_margin_direct
     (drift : WindowMarginDriftNear x block.parentRoot parent caller call windowFirst last last
       checkpoint source shift) (_windowOrdered : windowFirst ≤ last)
     {bound : Epoch}
-    (reads : NearJustifiedReadsSource x block.parentRoot parent caller call last checkpoint bound)
+    (reads : NearJustifiedReadsSource x ΔW block.parentRoot parent caller since call last checkpoint
+      bound)
     (upToDate : UpToDate config checks sources tu lu.st.view lu.st.state)
     (callerParentFound : lc.st.state.blocks[block.parentRoot]? = some parent)
     (slotRead : lu.st.state.getCurrentSlot config = .ok current)
@@ -226,6 +234,8 @@ theorem ancestor_head_of_window_margin_direct
       (block.parentRoot, leftBlock, rightBlock), searched⟩
   -- The receiver's justified block reads the source checkpoint, or two honest stores collide.
   rcases reads tc callerClock u (n + 1) lu tu head epoch receiverKnown receiverClock later time
+      (ReceiverCondition.after_tick receiverTick ⟨receiverRestarts, receiverRestartsAt,
+        ⟨o, t₀, receiverOnline, receiverStarted⟩, receiverUp⟩)
       upToDate headRead parentFound descends epochRead horizon boundLe with
     ⟨ordered, read⟩ | collision
   swap

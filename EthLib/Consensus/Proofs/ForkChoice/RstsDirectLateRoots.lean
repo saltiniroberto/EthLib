@@ -59,8 +59,9 @@ private theorem late_justified_not_in_call_epoch_direct
     (pinned : JustifiedPinned x anchorEpoch margin 0 time)
     {anchorTime : UInt64}
     (anchorTimeOk : computeTimeAtSlotMs config genesisTimeMs anchorBlock.slot = .ok anchorTime)
-    (anchorRoom : ΔW ≤ anchorTime.toNat)
-    (signed : JustifiedHonestlySigned x anchorEpoch (anchorTime.toNat - ΔW) 0 time)
+    {since signLo : ℕ} (signLoAnchor : signLo ≤ anchorTime.toNat) (signLoSince : signLo ≤ since)
+    (signRoom : ΔW ≤ signLo)
+    (signed : JustifiedHonestlySigned x anchorEpoch (signLo - ΔW) since 0 time)
     {u : ValidatorIndex} {n : ℕ} (callTick : x.lbl n = .tick u) {lu : Local _ _ _}
     (callerKnown : (x.cfg n).nodes u = some lu) {tu : ℕ}
     (callerClock : (x.cfg n).clock u = some tu)
@@ -69,11 +70,11 @@ private theorem late_justified_not_in_call_epoch_direct
     {fcr : FastConfirmationStore} {head : ForkChoiceNode} {start root : Root}
     {chain later : List Root}
     (headOk : lu.st.state.getHead config = .ok head)
-    (inputs : CallCheckpointInputs x 0 ΔW margin anchor.finalizedCheckpoint.root u n fcr head
+    (inputs : CallCheckpointInputs x 0 ΔW since margin anchor.finalizedCheckpoint.root u n fcr head
       start root time)
     (walk : lu.st.state.getAncestorRoots head.root start = .ok (chain ++ root :: later))
     (low : tu ≤ T) (high : T ≤ time)
-    (covers : HonestHeadsCover x 0 ΔW root tu T) {w : ValidatorIndex} {k : ℕ}
+    (covers : HonestHeadsCover x 0 ΔW root since tu T) {w : ValidatorIndex} {k : ℕ}
     (receiverTick : x.lbl k = .tick w) {lw : Local _ _ _}
     (receiverKnown : (x.cfg (k + 1)).nodes w = some lw) {tw : ℕ}
     (receiverClock : (x.cfg (k + 1)).clock w = some tw) {nodes : List ForkChoiceNode}
@@ -190,7 +191,7 @@ private theorem late_justified_not_in_call_epoch_direct
       duty restarts target (atCall.trans_le window.1) window.2).resolve_right
       (not_honestCollision_of_agree_direct agree)
   -- The justification's own signer.
-  obtain ⟨v, signerMem, i, honest, -, m, sent, data, member, target, dataBefore⟩ :=
+  obtain ⟨v, signerMem, signerUp, i, honest, -, m, sent, data, member, target, dataBefore⟩ :=
     signed w k lw tw current receiverTick receiverKnown receiverClock (Nat.zero_le _) receiverBound
       ready currentOk afterAnchor
   -- The anchor block's slot starts by the call: the caller holds it, by its current slot.
@@ -216,11 +217,12 @@ private theorem late_justified_not_in_call_epoch_direct
     rw [target, cpEpoch]
   -- At the epoch's first slot, the signer votes from the call's slot on.
   by_cases callAtStart : callSlot' ≤ boundary
-  -- The signer is in the moved honest set, so it restarted long before its signings after the call.
+  -- The signer is in the moved honest set, so it meets the condition at its signings after a call.
   · exact close (viaDuty signerKnown signerClock duty
       (fun n l t data known clock may low lt =>
-        signerRestarts_of_upHonest x hclock hacts anchorRoom signerMem n l t data known clock may
-          (anchorLeCall.trans low) (Nat.lt_of_lt_of_le lt high)) target
+        signerCondition_of_upHonest x hclock hacts signRoom signLoSince signerMem signerUp n l t
+          data known clock may (signLoAnchor.trans (anchorLeCall.trans low))
+          (Nat.lt_of_lt_of_le lt high)) target
       (UInt64.le_trans callAtStart (boundary_le_of_duty duty (dataEpoch ▸ boundaryOk)))
       dataBefore)
   have offStart : isStartSlotAtEpoch preset callSlot' = .ok false := by
@@ -244,8 +246,8 @@ private theorem late_justified_not_in_call_epoch_direct
   -- Or a voter unseen by the call signs it from the call's slot on.
   --
   -- Off the first slot, the no-conflict test passes with an honest count.
-  obtain ⟨roomN, reservedN⟩ := inputsAt.2.2.1 callSlot' boundary epochBegin callSlotOk offStart
-    boundaryOk epochBeginOk
+  obtain ⟨roomN, sinceBegin, reservedN⟩ := inputsAt.2.2.1 callSlot' boundary epochBegin callSlotOk
+    offStart boundaryOk epochBeginOk
   have rootNe : computeEpochAtSlot preset callerBlock.slot ≠ computeEpochAtSlot preset callSlot' :=
     UInt64.ne_of_lt rootBefore
   have check : lu.st.state.willNoConflictingCheckpointBeJustified config head.root =
@@ -301,15 +303,15 @@ private theorem late_justified_not_in_call_epoch_direct
     (pinned u n lu tu head.root state total _ voters callerKnown callerClock callerBound
       ⟨head, headOk, rfl⟩ stateOk totalOk callEpochOk target' anc fin targetOk' ancStored finRead
       finAnchor boundary epochBegin boundaryOk epochBeginOk ordered
-      (fun v hv => ⟨UpHonest.mono (members v hv).1 (Nat.sub_le _ _) le_rfl, (members v hv).2.1⟩)
+      (fun v hv => ⟨UpHonest.mono (members v hv).1 (by omega) le_rfl, (members v hv).2.2.1⟩)
       large w k lw tw current receiverTick
       receiverKnown receiverClock (Nat.zero_le _) receiverBound ready currentOk cpEpoch
       (cpEpoch ▸ afterAnchor)).resolve_right (not_honestCollision_of_agree_direct agree)
-  obtain ⟨upHonest, -, signsOrUnseen⟩ := members v voter
+  obtain ⟨upHonest, upSlots, -, signsOrUnseen⟩ := members v voter
   -- The voter is up and honest from the epoch's first slot to the horizon.
   --
   -- So it is honest at the wire step, which is no later than the receiver's tick.
-  have orderedMoved : epochBegin.toNat - ΔW ≤ time := (Nat.sub_le _ _).trans ordered
+  have orderedMoved : since - ΔW ≤ time := by omega
   have honest : v ∉ (x.cfg i).adv := UpHonest.not_adv upHonest orderedMoved (by
     have : x.stamp i ≤ (tw : ℝ) := iBefore.trans receiverStamp.le
     have cast : (tw : ℝ) ≤ time := by exact_mod_cast receiverBound
@@ -340,14 +342,14 @@ private theorem late_justified_not_in_call_epoch_direct
     have after := duty_after_call_direct x anchorStore positive (by omega) windows callerKnown
       callerClock callerBound headOk callSlotOk firstOk lastOk participantsOk honestCall unseen
       lowSlot assigned
-    -- The voter is in the call's moved count, so it restarted long before its votes after the call.
+    -- The voter is in the call's moved count, so it meets the condition at its votes after a call.
     have callLe : epochBegin.toNat ≤ tu := by
       have := UInt64.le_iff_toNat_le.mp epochBeginLe
       omega
     exact close (viaDuty signerKnown' signerClock' duty'
       (fun n l t data known clock may low lt =>
-        signerRestarts_of_upHonest x hclock hacts (by omega) upHonest n l t data known clock may
-          (callLe.trans low) (Nat.lt_of_lt_of_le lt high))
+        signerCondition_of_upHonest x hclock hacts (by omega) le_rfl upHonest upSlots n l t data
+          known clock may (sinceBegin.trans (callLe.trans low)) (Nat.lt_of_lt_of_le lt high))
       dataTarget after dataBefore)
 
 open Framework.RealStsMulticastMultisetLog in
@@ -382,8 +384,9 @@ private theorem late_justified_le_root_direct
     (pinned : JustifiedPinned x anchorEpoch margin 0 time)
     {anchorTime : UInt64}
     (anchorTimeOk : computeTimeAtSlotMs config genesisTimeMs anchorBlock.slot = .ok anchorTime)
-    (anchorRoom : ΔW ≤ anchorTime.toNat)
-    (signed : JustifiedHonestlySigned x anchorEpoch (anchorTime.toNat - ΔW) 0 time)
+    {since signLo : ℕ} (signLoAnchor : signLo ≤ anchorTime.toNat) (signLoSince : signLo ≤ since)
+    (signRoom : ΔW ≤ signLo)
+    (signed : JustifiedHonestlySigned x anchorEpoch (signLo - ΔW) since 0 time)
     {u : ValidatorIndex} {n : ℕ} (callTick : x.lbl n = .tick u) {lu : Local _ _ _}
     (callerKnown : (x.cfg n).nodes u = some lu) {tu : ℕ}
     (callerClock : (x.cfg n).clock u = some tu)
@@ -392,11 +395,11 @@ private theorem late_justified_le_root_direct
     {fcr : FastConfirmationStore} {head : ForkChoiceNode} {start root : Root}
     {chain later : List Root}
     (headOk : lu.st.state.getHead config = .ok head)
-    (inputs : CallCheckpointInputs x 0 ΔW margin anchor.finalizedCheckpoint.root u n fcr head
+    (inputs : CallCheckpointInputs x 0 ΔW since margin anchor.finalizedCheckpoint.root u n fcr head
       start root time)
     (walk : lu.st.state.getAncestorRoots head.root start = .ok (chain ++ root :: later))
     (low : tu ≤ T) (high : T ≤ time)
-    (covers : HonestHeadsCover x 0 ΔW root tu T) {w : ValidatorIndex} {k : ℕ}
+    (covers : HonestHeadsCover x 0 ΔW root since tu T) {w : ValidatorIndex} {k : ℕ}
     (receiverTick : x.lbl k = .tick w) {lw : Local _ _ _}
     (receiverKnown : (x.cfg (k + 1)).nodes w = some lw) {tw : ℕ}
     (receiverClock : (x.cfg (k + 1)).clock w = some tw) {nodes : List ForkChoiceNode}
@@ -421,7 +424,8 @@ private theorem late_justified_le_root_direct
   swap
   · exact late_justified_not_in_call_epoch_direct x unforgeable noCut hclock hacts slots positive
       fits windows params ring anchorStore sound anchorSlot anchorBoundary anchorOk inHorizon
-      roots agree selected pinned anchorTimeOk anchorRoom signed callTick callerKnown callerClock
+      roots agree selected pinned anchorTimeOk signLoAnchor signLoSince signRoom signed callTick
+      callerKnown callerClock
       atSlot headOk inputs
       walk low high covers receiverTick receiverKnown receiverClock atTime ready tree descends
       strict rootFound currentOk callSlotOk isLate above (UInt64.not_lt.mp afterCall)
@@ -439,7 +443,7 @@ private theorem late_justified_le_root_direct
   have anchorEpochEq : anchorEpoch = getCurrentEpoch anchorState := by
     obtain ⟨_, _, _, _, justified, _⟩ := getForkchoiceStore_anchor anchorStore
     rw [← anchorOk, justified]
-  obtain ⟨v, signerMem, i, honest, -, m, sent, data, member, target, before⟩ :=
+  obtain ⟨v, signerMem, signerUp, i, honest, -, m, sent, data, member, target, before⟩ :=
     signed w k lw tw current receiverTick receiverKnown receiverClock (Nat.zero_le _) receiverBound
       ready currentOk (by rw [anchorEpochEq]; exact UInt64.lt_trans anchorBefore afterCall)
   have reachedU := (reachable_direct x (fun _ => Store.Reachable.anchor anchorStore) n u lu
@@ -474,8 +478,8 @@ private theorem late_justified_le_root_direct
     callerKnown callerClock callerFound callerBound covers high receiverKnown receiverClock atTime
     ⟨justifiedBlock, justifiedFound⟩ (slot_le_of_epoch_lt positive above) signerKnown signerClock
     duty (fun n l t data known clock may low lt =>
-      signerRestarts_of_upHonest x hclock hacts anchorRoom signerMem n l t data known clock may
-        (anchorLeCall.trans low) (Nat.lt_of_lt_of_le lt high))
+      signerCondition_of_upHonest x hclock hacts signRoom signLoSince signerMem signerUp n l t data
+        known clock may (signLoAnchor.trans (anchorLeCall.trans low)) (Nat.lt_of_lt_of_le lt high))
     target (atCall.trans_le low') high').resolve_right
     (not_honestCollision_of_agree_direct agree)
   exact strict (Store.eq_of_isAncestor_antisymm rootFound justifiedFound descends up)
@@ -514,8 +518,9 @@ private theorem late_previous_receiver_source_direct
     (pinned : JustifiedPinned x anchorEpoch margin 0 time)
     {anchorTime : UInt64}
     (anchorTimeOk : computeTimeAtSlotMs config genesisTimeMs anchorBlock.slot = .ok anchorTime)
-    (anchorRoom : ΔW ≤ anchorTime.toNat)
-    (signed : JustifiedHonestlySigned x anchorEpoch (anchorTime.toNat - ΔW) 0 time)
+    {since signLo : ℕ} (signLoAnchor : signLo ≤ anchorTime.toNat) (signLoSince : signLo ≤ since)
+    (signRoom : ΔW ≤ signLo)
+    (signed : JustifiedHonestlySigned x anchorEpoch (signLo - ΔW) since 0 time)
     (anchorGenesis : secondsToMilliseconds anchorState.genesisTime = genesisTimeMs)
     (heldReads : ∀ a b i j la lb ta tb, (x.cfg i).nodes a = some la →
       (x.cfg i).clock a = some ta → ta ≤ time → (x.cfg j).nodes b = some lb →
@@ -533,13 +538,13 @@ private theorem late_previous_receiver_source_direct
     {fcr : FastConfirmationStore} {head : ForkChoiceNode} {start root : Root}
     {chain later : List Root}
     (headOk : lu.st.state.getHead config = .ok head)
-    (inputs : CallCheckpointInputs x 0 ΔW margin anchor.finalizedCheckpoint.root u n fcr head
+    (inputs : CallCheckpointInputs x 0 ΔW since margin anchor.finalizedCheckpoint.root u n fcr head
       start root time)
     (walk : lu.st.state.getAncestorRoots head.root start = .ok (chain ++ root :: later))
     (realized : AcceptedRealizedRecent lu.st.state (chain ++ [root]))
     (realizedHead : AcceptedRealizedHead lu.st.state config head.root (chain ++ [root]))
     (low : tu ≤ T) (high : T ≤ time)
-    (covers : HonestHeadsCover x 0 ΔW root tu T) {w : ValidatorIndex} {k : ℕ}
+    (covers : HonestHeadsCover x 0 ΔW root since tu T) {w : ValidatorIndex} {k : ℕ}
     (receiverTick : x.lbl k = .tick w) (receiverRestarts : RestartsBefore x 0 ΔW k w)
     {lw : Local _ _ _}
     (receiverKnown : (x.cfg (k + 1)).nodes w = some lw) {tw : ℕ}
@@ -563,7 +568,8 @@ private theorem late_previous_receiver_source_direct
     omega
   have justifiedLe := late_justified_le_root_direct x unforgeable noCut hclock hacts slots
     positive fits windows params ring anchorStore sound anchorSlot anchorBoundary anchorOk
-    inHorizon roots agree selected pinned anchorTimeOk anchorRoom signed callTick callerKnown
+    inHorizon roots agree selected pinned anchorTimeOk signLoAnchor signLoSince signRoom signed
+    callTick callerKnown
     callerClock atSlot headOk
     inputs walk low high covers receiverTick receiverKnown receiverClock atTime ready tree descends
     strict rootFound currentOk isLate
@@ -753,8 +759,9 @@ private theorem finalized_read_above_root_direct
     (pinned : JustifiedPinned x anchorEpoch margin 0 time)
     {anchorTime : UInt64}
     (anchorTimeOk : computeTimeAtSlotMs config genesisTimeMs anchorBlock.slot = .ok anchorTime)
-    (anchorRoom : ΔW ≤ anchorTime.toNat)
-    (signed : JustifiedHonestlySigned x anchorEpoch (anchorTime.toNat - ΔW) 0 time)
+    {since signLo : ℕ} (signLoAnchor : signLo ≤ anchorTime.toNat) (signLoSince : signLo ≤ since)
+    (signRoom : ΔW ≤ signLo)
+    (signed : JustifiedHonestlySigned x anchorEpoch (signLo - ΔW) since 0 time)
     (heldReads : ∀ a b i j la lb ta tb, (x.cfg i).nodes a = some la →
       (x.cfg i).clock a = some ta → ta ≤ time → (x.cfg j).nodes b = some lb →
       (x.cfg j).clock b = some tb → tb ≤ time → ∀ (r : Root) (st : BeaconState preset fork),
@@ -771,12 +778,12 @@ private theorem finalized_read_above_root_direct
     {fcr : FastConfirmationStore} {head : ForkChoiceNode} {start root : Root}
     {chain later : List Root}
     (headOk : lu.st.state.getHead config = .ok head)
-    (inputs : CallCheckpointInputs x 0 ΔW margin anchor.finalizedCheckpoint.root u n fcr head
+    (inputs : CallCheckpointInputs x 0 ΔW since margin anchor.finalizedCheckpoint.root u n fcr head
       start root time)
     (walk : lu.st.state.getAncestorRoots head.root start = .ok (chain ++ root :: later))
     (realized : AcceptedRealizedRecent lu.st.state (chain ++ [root]))
     (low : tu ≤ T) (high : T ≤ time)
-    (covers : HonestHeadsCover x 0 ΔW root tu T) {w : ValidatorIndex} {k : ℕ}
+    (covers : HonestHeadsCover x 0 ΔW root since tu T) {w : ValidatorIndex} {k : ℕ}
     (receiverTick : x.lbl k = .tick w) {lw : Local _ _ _}
     (receiverKnown : (x.cfg (k + 1)).nodes w = some lw) {tw : ℕ}
     (receiverClock : (x.cfg (k + 1)).clock w = some tw) {nodes : List ForkChoiceNode}
@@ -823,8 +830,8 @@ private theorem finalized_read_above_root_direct
       · exact absurd old atAnchor
     · have justifiedLe := UInt64.le_iff_toNat_le.mp (late_justified_le_root_direct x unforgeable
         noCut hclock hacts slots positive fits windows params ring anchorStore sound anchorSlot
-        anchorBoundary anchorOk inHorizon roots agree selected pinned anchorTimeOk anchorRoom
-        signed callTick callerKnown
+        anchorBoundary anchorOk inHorizon roots agree selected pinned anchorTimeOk signLoAnchor
+        signLoSince signRoom signed callTick callerKnown
         callerClock atSlot headOk inputs walk low high covers receiverTick receiverKnown
         receiverClock atTime ready tree descends strict rootFound currentOk (by omega))
       rcases reached.finalized_lt_justified_or_anchor sound with old | old

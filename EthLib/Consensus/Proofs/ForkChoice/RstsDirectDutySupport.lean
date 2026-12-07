@@ -48,7 +48,7 @@ theorem mem_supportersOf_of_duty_interval_core_direct
     (hclock : ClockAtTime x.toObservedRun) (hacts : ActsWithinSkew 0 x.toObservedRun)
     (relays : RelaysWithin IsBlockOrEnvelope ΔR x) (unforgeable : UnforgeableOnRun x)
     (noCut : NoCrashDuring x.toObservedRun) (slots : 0 < config.SLOT_DURATION_MS)
-    {first time : ℕ} (admitted : BlocksAdmitted x 0 (ΔR + Δ) time)
+    {since first time : ℕ} (admitted : BlocksAdmitted x 0 (ΔR + Δ) time)
     (fits : DelayFits fork config genesisTimeMs (ΔR + Δ)) (prompt : Prompt x time)
     (anchored : getForkchoiceStore config anchorState anchorBlock = .ok anchor)
     (anchorSlot : anchorBlock.slot = anchorState.slot)
@@ -68,7 +68,7 @@ theorem mem_supportersOf_of_duty_interval_core_direct
     (beginTimeOk : computeTimeAtSlotMs config genesisTimeMs begin = .ok beginTime)
     (endTimeOk : computeTimeAtSlotMs config genesisTimeMs next = .ok endTime)
     (fresh : first ≤ beginTime.toNat) (complete : endTime.toNat ≤ time) {root : Root}
-    (safe : HonestHeadsCover x 0 ΔW root first time)
+    (safe : HonestHeadsCover x 0 ΔW root since first time)
     -- The receiver came online by the first time.
     {w : ValidatorIndex} {m t₀ : ℕ} (online : ComesOnlineAt x w m t₀) (started : t₀ ≤ first)
     -- It is up at each slot start that follows a slot of the interval.
@@ -81,8 +81,8 @@ theorem mem_supportersOf_of_duty_interval_core_direct
     {k : ℕ} (acts : x.lbl k = .tick w) (restarts : RestartsBefore x 0 ΔW k w)
     {lk : Local _ _ _} (receiverKnown : (x.cfg (k + 1)).nodes w = some lk)
     (receiverClock : (x.cfg (k + 1)).clock w = some time)
-    -- It is restarted long enough before its ticks at slot starts up to its reading.
-    (restartsAt : RestartsFromSlots x 0 ΔW w time)
+    -- It is restarted long enough before its ticks at those slot starts.
+    (restartsAt : RestartsFromSlots x 0 ΔW w beginTime.toNat endTime.toNat)
     (upToDate : UpToDate config checks sources time lk.st.view lk.st.state)
     {rootBlock : BeaconBlock preset fork} (known : lk.st.state.blocks[root]? = some rootBlock)
     -- The root is assumed to fit each finalized checkpoint seen since the safe interval starts.
@@ -99,14 +99,15 @@ theorem mem_supportersOf_of_duty_interval_core_direct
     {state : BeaconState preset fork} {v : ValidatorIndex}
     -- The voter is not corrupted at the receiver's tick, so at no earlier step.
     (honest : v ∉ (x.cfg k).adv)
-    -- The voter's restarts are long enough before its votes and signings in the window.
-    (voterRestarts : ∀ n slot committeeIndex t l attestation indexed,
+    -- The voter meets the receiver condition before its votes and signings in the window.
+    (voterCondition : ∀ n slot committeeIndex t l attestation indexed,
       VoteAt x v slot committeeIndex t n l attestation indexed → first ≤ t → t < time →
       ∀ m < n, x.lbl m = .tick v → (∀ j, m < j → j < n → x.lbl j ≠ .tick v) →
         ∀ lm : Local _ _ _,
           (x.cfg (m + 1)).nodes v = some lm → (x.cfg (m + 1)).clock v = some t →
-          lm.st.state = l.st.state → lm.st.view ⊆ l.st.view → RestartsBefore x 0 ΔW m v)
-    (signerRestarts : ∀ n (l : Local _ _ _) t data,
+          lm.st.state = l.st.state → lm.st.view ⊆ l.st.view →
+          ReceiverCondition x 0 ΔW v since m t)
+    (signerCondition : ∀ n (l : Local _ _ _) t data,
       (x.cfg n).nodes v = some l → (x.cfg n).clock v = some t →
       MaySign config checks sources anchorState anchorBlock assignment genesisTimeMs v t
         l.st.view l.st.state data →
@@ -114,7 +115,8 @@ theorem mem_supportersOf_of_duty_interval_core_direct
       ∀ m < n, x.lbl m = .tick v → (∀ j, m < j → j < n → x.lbl j ≠ .tick v) →
         ∀ lm : Local _ _ _,
           (x.cfg (m + 1)).nodes v = some lm → (x.cfg (m + 1)).clock v = some t →
-          lm.st.state = l.st.state → lm.st.view ⊆ l.st.view → RestartsBefore x 0 ΔW m v)
+          lm.st.state = l.st.state → lm.st.view ⊆ l.st.view →
+          ReceiverCondition x 0 ΔW v since m t)
     (active : v ∈ ((unslashedActiveBalances state).map (·.1)).toFinset)
     -- The voter came online by the first time.
     {o t₁ : ℕ} (voterOnline : ComesOnlineAt x v o t₁) (voterStarted : t₁ ≤ first)
@@ -144,11 +146,14 @@ theorem mem_supportersOf_of_duty_interval_core_direct
       admitted fits prompt anchored anchorSlot anchorBoundary chain nonzero vote committees
       nextSlotOk slotTimeOk followingTimeOk deadlineOk online (started.trans firstLe)
       (upAt slot followingSlot followingTime beginLe slotLt nextSlotOk followingTimeOk)
-      acts restarts receiverKnown receiverClock boundaryLe restartsAt upToDate
+      acts restarts receiverKnown receiverClock boundaryLe
+      (restartsAt.mono le_rfl
+        (next_slot_start_le slotLt nextSlotOk followingTimeOk endTimeOk))
+      (slot_start_lt_next slots beginTimeOk beginLe nextSlotOk followingTimeOk) upToDate
       honest known
       (fun head headOk => safe deadline firstLe (by omega) v n l deadline head vote.known
         vote.atTime rfl
-        (voterRestarts n slot committee deadline l attestation indexed vote firstLe (by omega))
+        (voterCondition n slot committee deadline l attestation indexed vote firstLe (by omega))
         vote.upToDate headOk)
       (fun k' lk' tk' le known' clock' after current =>
         (rootFinal k' lk' tk' le known' clock' (firstLe.trans after) current).imp_left
@@ -170,7 +175,7 @@ theorem mem_supportersOf_of_duty_interval_core_direct
   refine (mem_supportersOf_of_latest_signed_direct x unforgeable anchored receiverKnown
     receiverClock honest latestOk counted upToDate (le_refl time) dueOk dueLt ?_
     (fun earlier hfirst htime => safe earlier hfirst htime) known rootAbove active acts hclock
-    hacts signerRestarts).imp Or.inl id
+    hacts signerCondition).imp Or.inl id
   intro other signedIn otherTime latestEq seen signedOther otherTimeOk
   have floor : slot ≤ other.data.slot := vote.slot_le_of_latest_rank_direct unforgeable noCut
     slots anchored dataSlot dataEpoch receiverKnown honestAfter latestOk rank seen signedOther
@@ -196,7 +201,7 @@ private theorem mem_supportersOf_of_duty_epoch_core_direct
     (hclock : ClockAtTime x.toObservedRun) (hacts : ActsWithinSkew 0 x.toObservedRun)
     (relays : RelaysWithin IsBlockOrEnvelope ΔR x) (unforgeable : UnforgeableOnRun x)
     (noCut : NoCrashDuring x.toObservedRun) (slots : 0 < config.SLOT_DURATION_MS)
-    {first time : ℕ} (admitted : BlocksAdmitted x 0 (ΔR + Δ) time)
+    {since first time : ℕ} (admitted : BlocksAdmitted x 0 (ΔR + Δ) time)
     (fits : DelayFits fork config genesisTimeMs (ΔR + Δ)) (prompt : Prompt x time)
     (anchored : getForkchoiceStore config anchorState anchorBlock = .ok anchor)
     (anchorSlot : anchorBlock.slot = anchorState.slot)
@@ -218,7 +223,7 @@ private theorem mem_supportersOf_of_duty_epoch_core_direct
     (beginTimeOk : computeTimeAtSlotMs config genesisTimeMs begin = .ok beginTime)
     (endTimeOk : computeTimeAtSlotMs config genesisTimeMs next = .ok endTime)
     (fresh : first ≤ beginTime.toNat) (complete : endTime.toNat ≤ time) {root : Root}
-    (safe : HonestHeadsCover x 0 ΔW root first time)
+    (safe : HonestHeadsCover x 0 ΔW root since first time)
     -- The receiver came online by the first time.
     {w : ValidatorIndex} {m t₀ : ℕ} (online : ComesOnlineAt x w m t₀) (started : t₀ ≤ first)
     -- It is up at each slot start that follows a slot of the interval.
@@ -231,8 +236,8 @@ private theorem mem_supportersOf_of_duty_epoch_core_direct
     {k : ℕ} (acts : x.lbl k = .tick w) (restarts : RestartsBefore x 0 ΔW k w)
     {lk : Local _ _ _} (receiverKnown : (x.cfg (k + 1)).nodes w = some lk)
     (receiverClock : (x.cfg (k + 1)).clock w = some time)
-    -- It is restarted long enough before its ticks at slot starts up to its reading.
-    (restartsAt : RestartsFromSlots x 0 ΔW w time)
+    -- It is restarted long enough before its ticks at those slot starts.
+    (restartsAt : RestartsFromSlots x 0 ΔW w beginTime.toNat endTime.toNat)
     (upToDate : UpToDate config checks sources time lk.st.view lk.st.state)
     {rootBlock : BeaconBlock preset fork} (known : lk.st.state.blocks[root]? = some rootBlock)
     -- The root is assumed to fit each finalized checkpoint seen since the safe interval starts.
@@ -249,14 +254,15 @@ private theorem mem_supportersOf_of_duty_epoch_core_direct
     {state : BeaconState preset fork} {v : ValidatorIndex}
     -- The voter is not corrupted at the receiver's tick, so at no earlier step.
     (honest : v ∉ (x.cfg k).adv)
-    -- The voter's restarts are long enough before its votes and signings in the window.
-    (voterRestarts : ∀ n slot committeeIndex t l attestation indexed,
+    -- The voter meets the receiver condition before its votes and signings in the window.
+    (voterCondition : ∀ n slot committeeIndex t l attestation indexed,
       VoteAt x v slot committeeIndex t n l attestation indexed → first ≤ t → t < time →
       ∀ m < n, x.lbl m = .tick v → (∀ j, m < j → j < n → x.lbl j ≠ .tick v) →
         ∀ lm : Local _ _ _,
           (x.cfg (m + 1)).nodes v = some lm → (x.cfg (m + 1)).clock v = some t →
-          lm.st.state = l.st.state → lm.st.view ⊆ l.st.view → RestartsBefore x 0 ΔW m v)
-    (signerRestarts : ∀ n (l : Local _ _ _) t data,
+          lm.st.state = l.st.state → lm.st.view ⊆ l.st.view →
+          ReceiverCondition x 0 ΔW v since m t)
+    (signerCondition : ∀ n (l : Local _ _ _) t data,
       (x.cfg n).nodes v = some l → (x.cfg n).clock v = some t →
       MaySign config checks sources anchorState anchorBlock assignment genesisTimeMs v t
         l.st.view l.st.state data →
@@ -264,7 +270,8 @@ private theorem mem_supportersOf_of_duty_epoch_core_direct
       ∀ m < n, x.lbl m = .tick v → (∀ j, m < j → j < n → x.lbl j ≠ .tick v) →
         ∀ lm : Local _ _ _,
           (x.cfg (m + 1)).nodes v = some lm → (x.cfg (m + 1)).clock v = some t →
-          lm.st.state = l.st.state → lm.st.view ⊆ l.st.view → RestartsBefore x 0 ΔW m v)
+          lm.st.state = l.st.state → lm.st.view ⊆ l.st.view →
+          ReceiverCondition x 0 ΔW v since m t)
     (active : v ∈ ((unslashedActiveBalances state).map (·.1)).toFinset)
     -- The voter came online by the first time.
     {o t₁ : ℕ} (voterOnline : ComesOnlineAt x v o t₁) (voterStarted : t₁ ≤ first)
@@ -281,8 +288,8 @@ private theorem mem_supportersOf_of_duty_epoch_core_direct
   mem_supportersOf_of_duty_interval_core_direct pos delivery hclock hacts relays unforgeable noCut
     slots admitted fits prompt anchored anchorSlot anchorBoundary chain nonzero votes beginTimeOk
     endTimeOk fresh complete safe online started upAt acts restarts receiverKnown
-    receiverClock restartsAt upToDate known rootFinal honest voterRestarts
-    signerRestarts active voterOnline
+    receiverClock restartsAt upToDate known rootFinal honest voterCondition
+    signerCondition active voterOnline
     voterStarted duty
 
 open Framework.RealStsMulticastMultisetLog in
@@ -299,7 +306,7 @@ theorem mem_supportersOf_of_duty_epoch_direct
     (hclock : ClockAtTime x.toObservedRun) (hacts : ActsWithinSkew 0 x.toObservedRun)
     (relays : RelaysWithin IsBlockOrEnvelope ΔR x) (unforgeable : UnforgeableOnRun x)
     (noCut : NoCrashDuring x.toObservedRun) (slots : 0 < config.SLOT_DURATION_MS)
-    {first time : ℕ} (admitted : BlocksAdmitted x 0 (ΔR + Δ) time)
+    {since first time : ℕ} (admitted : BlocksAdmitted x 0 (ΔR + Δ) time)
     (fits : DelayFits fork config genesisTimeMs (ΔR + Δ)) (prompt : Prompt x time)
     (anchored : getForkchoiceStore config anchorState anchorBlock = .ok anchor)
     (sound : Invariant anchorState)
@@ -330,7 +337,7 @@ theorem mem_supportersOf_of_duty_epoch_direct
     (beginTimeOk : computeTimeAtSlotMs config genesisTimeMs begin = .ok beginTime)
     (endTimeOk : computeTimeAtSlotMs config genesisTimeMs next = .ok endTime)
     (fresh : first ≤ beginTime.toNat) (complete : endTime.toNat ≤ time) {root : Root}
-    (safe : HonestHeadsCover x 0 ΔW root first time)
+    (safe : HonestHeadsCover x 0 ΔW root since first time)
     -- The receiver came online by the first time.
     {w : ValidatorIndex} {m t₀ : ℕ} (online : ComesOnlineAt x w m t₀) (started : t₀ ≤ first)
     -- It is up at each slot start that follows a slot of the interval.
@@ -343,8 +350,8 @@ theorem mem_supportersOf_of_duty_epoch_direct
     {k : ℕ} (acts : x.lbl k = .tick w) (restarts : RestartsBefore x 0 ΔW k w)
     {lk : Local _ _ _} (receiverKnown : (x.cfg (k + 1)).nodes w = some lk)
     (receiverClock : (x.cfg (k + 1)).clock w = some time)
-    -- It is restarted long enough before its ticks at slot starts up to its reading.
-    (restartsAt : RestartsFromSlots x 0 ΔW w time)
+    -- It is restarted long enough before its ticks at those slot starts.
+    (restartsAt : RestartsFromSlots x 0 ΔW w beginTime.toNat endTime.toNat)
     (upToDate : UpToDate config checks sources time lk.st.view lk.st.state)
     {rootBlock : BeaconBlock preset fork} (known : lk.st.state.blocks[root]? = some rootBlock)
     -- The root is assumed to fit each finalized checkpoint seen since the safe interval starts.
@@ -361,14 +368,15 @@ theorem mem_supportersOf_of_duty_epoch_direct
     {state : BeaconState preset fork} {v : ValidatorIndex}
     -- The voter is not corrupted at the receiver's tick, so at no earlier step.
     (honest : v ∉ (x.cfg k).adv)
-    -- The voter's restarts are long enough before its votes and signings in the window.
-    (voterRestarts : ∀ n slot committeeIndex t l attestation indexed,
+    -- The voter meets the receiver condition before its votes and signings in the window.
+    (voterCondition : ∀ n slot committeeIndex t l attestation indexed,
       VoteAt x v slot committeeIndex t n l attestation indexed → first ≤ t → t < time →
       ∀ m < n, x.lbl m = .tick v → (∀ j, m < j → j < n → x.lbl j ≠ .tick v) →
         ∀ lm : Local _ _ _,
           (x.cfg (m + 1)).nodes v = some lm → (x.cfg (m + 1)).clock v = some t →
-          lm.st.state = l.st.state → lm.st.view ⊆ l.st.view → RestartsBefore x 0 ΔW m v)
-    (signerRestarts : ∀ n (l : Local _ _ _) t data,
+          lm.st.state = l.st.state → lm.st.view ⊆ l.st.view →
+          ReceiverCondition x 0 ΔW v since m t)
+    (signerCondition : ∀ n (l : Local _ _ _) t data,
       (x.cfg n).nodes v = some l → (x.cfg n).clock v = some t →
       MaySign config checks sources anchorState anchorBlock assignment genesisTimeMs v t
         l.st.view l.st.state data →
@@ -376,7 +384,8 @@ theorem mem_supportersOf_of_duty_epoch_direct
       ∀ m < n, x.lbl m = .tick v → (∀ j, m < j → j < n → x.lbl j ≠ .tick v) →
         ∀ lm : Local _ _ _,
           (x.cfg (m + 1)).nodes v = some lm → (x.cfg (m + 1)).clock v = some t →
-          lm.st.state = l.st.state → lm.st.view ⊆ l.st.view → RestartsBefore x 0 ΔW m v)
+          lm.st.state = l.st.state → lm.st.view ⊆ l.st.view →
+          ReceiverCondition x 0 ΔW v since m t)
     (active : v ∈ ((unslashedActiveBalances state).map (·.1)).toFinset)
     -- The voter came online by the first time.
     {o t₁ : ℕ} (voterOnline : ComesOnlineAt x v o t₁) (voterStarted : t₁ ≤ first)
@@ -394,8 +403,8 @@ theorem mem_supportersOf_of_duty_epoch_direct
     slots admitted fits prompt anchored anchorSlot anchorBoundary (finalized_prefix_of_chain_direct
     x anchored sound slots anchorSlot chain inHorizon) nonzero votes beginOk nextOk beginTimeOk
     endTimeOk fresh complete safe online started upAt acts restarts receiverKnown
-    receiverClock restartsAt upToDate known rootFinal honest voterRestarts
-    signerRestarts active voterOnline
+    receiverClock restartsAt upToDate known rootFinal honest voterCondition
+    signerCondition active voterOnline
     voterStarted duty
 
 open Framework.RealStsMulticastMultisetLog in
@@ -412,7 +421,7 @@ theorem mem_supportersOf_of_duty_epoch_or_accountable_direct
     (hclock : ClockAtTime x.toObservedRun) (hacts : ActsWithinSkew 0 x.toObservedRun)
     (relays : RelaysWithin IsBlockOrEnvelope ΔR x) (unforgeable : UnforgeableOnRun x)
     (noCut : NoCrashDuring x.toObservedRun) (slots : 0 < config.SLOT_DURATION_MS)
-    {first time : ℕ} (admitted : BlocksAdmitted x 0 (ΔR + Δ) time)
+    {since first time : ℕ} (admitted : BlocksAdmitted x 0 (ΔR + Δ) time)
     (fits : DelayFits fork config genesisTimeMs (ΔR + Δ)) (prompt : Prompt x time)
     (anchored : getForkchoiceStore config anchorState anchorBlock = .ok anchor)
     (sound : Invariant anchorState)
@@ -440,7 +449,7 @@ theorem mem_supportersOf_of_duty_epoch_or_accountable_direct
     (beginTimeOk : computeTimeAtSlotMs config genesisTimeMs begin = .ok beginTime)
     (endTimeOk : computeTimeAtSlotMs config genesisTimeMs next = .ok endTime)
     (fresh : first ≤ beginTime.toNat) (complete : endTime.toNat ≤ time) {root : Root}
-    (safe : HonestHeadsCover x 0 ΔW root first time)
+    (safe : HonestHeadsCover x 0 ΔW root since first time)
     -- The receiver came online by the first time.
     {w : ValidatorIndex} {m t₀ : ℕ} (online : ComesOnlineAt x w m t₀) (started : t₀ ≤ first)
     -- It is up at each slot start that follows a slot of the interval.
@@ -453,8 +462,8 @@ theorem mem_supportersOf_of_duty_epoch_or_accountable_direct
     {k : ℕ} (acts : x.lbl k = .tick w) (restarts : RestartsBefore x 0 ΔW k w)
     {lk : Local _ _ _} (receiverKnown : (x.cfg (k + 1)).nodes w = some lk)
     (receiverClock : (x.cfg (k + 1)).clock w = some time)
-    -- It is restarted long enough before its ticks at slot starts up to its reading.
-    (restartsAt : RestartsFromSlots x 0 ΔW w time)
+    -- It is restarted long enough before its ticks at those slot starts.
+    (restartsAt : RestartsFromSlots x 0 ΔW w beginTime.toNat endTime.toNat)
     (upToDate : UpToDate config checks sources time lk.st.view lk.st.state)
     {rootBlock : BeaconBlock preset fork} (known : lk.st.state.blocks[root]? = some rootBlock)
     -- The root is assumed to fit each finalized checkpoint seen since the safe interval starts.
@@ -471,14 +480,15 @@ theorem mem_supportersOf_of_duty_epoch_or_accountable_direct
     {state : BeaconState preset fork} {v : ValidatorIndex}
     -- The voter is not corrupted at the receiver's tick, so at no earlier step.
     (honest : v ∉ (x.cfg k).adv)
-    -- The voter's restarts are long enough before its votes and signings in the window.
-    (voterRestarts : ∀ n slot committeeIndex t l attestation indexed,
+    -- The voter meets the receiver condition before its votes and signings in the window.
+    (voterCondition : ∀ n slot committeeIndex t l attestation indexed,
       VoteAt x v slot committeeIndex t n l attestation indexed → first ≤ t → t < time →
       ∀ m < n, x.lbl m = .tick v → (∀ j, m < j → j < n → x.lbl j ≠ .tick v) →
         ∀ lm : Local _ _ _,
           (x.cfg (m + 1)).nodes v = some lm → (x.cfg (m + 1)).clock v = some t →
-          lm.st.state = l.st.state → lm.st.view ⊆ l.st.view → RestartsBefore x 0 ΔW m v)
-    (signerRestarts : ∀ n (l : Local _ _ _) t data,
+          lm.st.state = l.st.state → lm.st.view ⊆ l.st.view →
+          ReceiverCondition x 0 ΔW v since m t)
+    (signerCondition : ∀ n (l : Local _ _ _) t data,
       (x.cfg n).nodes v = some l → (x.cfg n).clock v = some t →
       MaySign config checks sources anchorState anchorBlock assignment genesisTimeMs v t
         l.st.view l.st.state data →
@@ -486,7 +496,8 @@ theorem mem_supportersOf_of_duty_epoch_or_accountable_direct
       ∀ m < n, x.lbl m = .tick v → (∀ j, m < j → j < n → x.lbl j ≠ .tick v) →
         ∀ lm : Local _ _ _,
           (x.cfg (m + 1)).nodes v = some lm → (x.cfg (m + 1)).clock v = some t →
-          lm.st.state = l.st.state → lm.st.view ⊆ l.st.view → RestartsBefore x 0 ΔW m v)
+          lm.st.state = l.st.state → lm.st.view ⊆ l.st.view →
+          ReceiverCondition x 0 ΔW v since m t)
     (active : v ∈ ((unslashedActiveBalances state).map (·.1)).toFinset)
     -- The voter came online by the first time.
     {o t₁ : ℕ} (voterOnline : ComesOnlineAt x v o t₁) (voterStarted : t₁ ≤ first)
@@ -513,7 +524,7 @@ theorem mem_supportersOf_of_duty_epoch_or_accountable_direct
       unforgeable noCut slots admitted fits prompt anchored anchorSlot anchorBoundary chain nonzero
       votes beginOk nextOk beginTimeOk endTimeOk fresh complete safe online started upAt
       acts restarts receiverKnown receiverClock restartsAt upToDate known rootFinal
-      honest voterRestarts signerRestarts active voterOnline voterStarted duty)
+      honest voterCondition signerCondition active voterOnline voterStarted duty)
   · exact .inr evidence
 
 open Framework.RealStsMulticastMultisetLog Classical in
@@ -530,7 +541,7 @@ private theorem isAncestor_getHead_of_duty_epoch_core_direct
     (hclock : ClockAtTime x.toObservedRun) (hacts : ActsWithinSkew 0 x.toObservedRun)
     (relays : RelaysWithin IsBlockOrEnvelope ΔR x) (unforgeable : UnforgeableOnRun x)
     (noCut : NoCrashDuring x.toObservedRun) (slots : 0 < config.SLOT_DURATION_MS)
-    {first time : ℕ} (admitted : BlocksAdmitted x 0 (ΔR + Δ) time)
+    {since first time : ℕ} (admitted : BlocksAdmitted x 0 (ΔR + Δ) time)
     (fits : DelayFits fork config genesisTimeMs (ΔR + Δ)) (prompt : Prompt x time)
     (anchored : getForkchoiceStore config anchorState anchorBlock = .ok anchor)
     (anchorSlot : anchorBlock.slot = anchorState.slot)
@@ -544,7 +555,9 @@ private theorem isAncestor_getHead_of_duty_epoch_core_direct
     (nonzero : HeldBlockStateRootsNonzero x time)
     -- The anchor parent is assumed absent.
     (anchorParent : AnchorParentAbsent x time)
-    {root : Root} (safe : HonestHeadsCover x 0 ΔW root first time) (firstRoom : ΔW ≤ first)
+    {root : Root} (safe : HonestHeadsCover x 0 ΔW root since first time)
+    -- The counted voters' window starts `ΔW` before `lo`, at most the first time and `since`.
+    {lo : ℕ} (loFirst : lo ≤ first) (loSince : lo ≤ since) (loRoom : ΔW ≤ lo)
     {block : BeaconBlock preset fork}
     -- Each up-to-date honest head read right after a tick at the time is above the block's parent.
     (parentSafe : ∀ u n l head, x.lbl n = .tick u → RestartsBefore x 0 ΔW n u →
@@ -558,8 +571,6 @@ private theorem isAncestor_getHead_of_duty_epoch_core_direct
     {k : ℕ} (acts : x.lbl k = .tick w) (restarts : RestartsBefore x 0 ΔW k w)
     {lk : Local _ _ _} (receiverKnown : (x.cfg (k + 1)).nodes w = some lk)
     (receiverClock : (x.cfg (k + 1)).clock w = some time)
-    -- It is restarted long enough before its ticks at slot starts up to its reading.
-    (restartsAt : RestartsFromSlots x 0 ΔW w time)
     (upToDate : UpToDate config checks sources time lk.st.view lk.st.state)
     (known : lk.st.state.blocks[root]? = some block)
     {state : BeaconState preset fork} {nodes : List ForkChoiceNode} {head : ForkChoiceNode}
@@ -583,7 +594,11 @@ private theorem isAncestor_getHead_of_duty_epoch_core_direct
         computeTimeAtSlotMs config genesisTimeMs following = .ok start →
         ∃ i, (x.cfg i).clock w = some start.toNat ∧ (x.cfg i).nodes w ≠ none ∧
           w ∉ (x.cfg i).crashed) ∧
-      -- The counted voters are up and honest from the first time to the receiver's reading.
+      -- It is restarted long enough before its ticks at those slot starts.
+      RestartsFromSlots x 0 ΔW w beginTime.toNat endTime.toNat ∧
+      -- The counted voters are up and honest from `ΔW` before `lo` to the receiver's reading.
+      --
+      -- They are up at each slot start after `since`, up to that reading.
       --
       -- They came online by the first time.
       --
@@ -593,7 +608,7 @@ private theorem isAncestor_getHead_of_duty_epoch_core_direct
           lk.st.state.boostScore config <
         2 * Models.stake (fun v => balanceAt state v.toNat)
           {v ∈ ((unslashedActiveBalances state).map (·.1)).toFinset |
-            v ∈ UpHonest x (first - ΔW) time ∧
+            v ∈ UpHonest x (lo - ΔW) time ∧ UpAtSlotStarts x v since time ∧
             ((∃ o t₁, ComesOnlineAt x v o t₁ ∧ t₁ ≤ first) ∧
             ∃ slot committeeIndex, begin ≤ slot ∧ slot < next ∧
               assignment.committee v slot = some committeeIndex ∧
@@ -622,7 +637,7 @@ private theorem isAncestor_getHead_of_duty_epoch_core_direct
   simp only [bind_ok_iff] at parentRead
   obtain ⟨parent, parentOk, _⟩ := parentRead
   obtain ⟨epoch, begin, next, beginTime, endTime, beginOk, nextOk, beginTimeOk, endTimeOk,
-    fresh, complete, votes, upAt, majority⟩ := margin
+    fresh, complete, votes, upAt, restartsAt, majority⟩ := margin
   -- The receiver's tick is at the real time of its reading, which ends the counted voters' window.
   have clock₀ : (x.cfg k).clock w = some time :=
     ((x.step_at k).clock_eq (by rw [acts]; intro _; simp) (by rw [acts]; simp)).symm.trans
@@ -637,36 +652,38 @@ private theorem isAncestor_getHead_of_duty_epoch_core_direct
     have := UInt64.le_iff_toNat_le.mp beginLe
     omega
   -- So each counted voter is not corrupted at the tick.
-  have honestAt : ∀ v ∈ UpHonest x (first - ΔW) time, v ∉ (x.cfg k).adv := fun _ member =>
-    UpHonest.not_adv member ((Nat.sub_le _ _).trans ordered) tickTime
+  have honestAt : ∀ v ∈ UpHonest x (lo - ΔW) time, v ∉ (x.cfg k).adv := fun _ member =>
+    UpHonest.not_adv member (by omega) tickTime
   have supported : ∀ v ∈ ((unslashedActiveBalances state).map (·.1)).toFinset,
-      v ∈ UpHonest x (first - ΔW) time →
-      ((∃ o t₁, ComesOnlineAt x v o t₁ ∧ t₁ ≤ first) ∧
+      v ∈ UpHonest x (lo - ΔW) time →
+      UpAtSlotStarts x v since time ∧ ((∃ o t₁, ComesOnlineAt x v o t₁ ∧ t₁ ≤ first) ∧
         ∃ slot committeeIndex, begin ≤ slot ∧ slot < next ∧
           assignment.committee v slot = some committeeIndex ∧
           ∀ deadline, IsAttestationDeadline fork config genesisTimeMs slot deadline →
             ∃ i, (x.cfg i).clock v = some deadline ∧ (x.cfg i).nodes v ≠ none ∧
               v ∉ (x.cfg i).crashed) →
       v ∈ lk.st.state.supportersOf state ⟨root, .pending⟩ := by
-    intro v active honest ⟨⟨o, t₁, voterOnline, voterStarted⟩, duty⟩
+    intro v active honest ⟨upSlots, ⟨o, t₁, voterOnline, voterStarted⟩, duty⟩
     rcases mem_supportersOf_of_duty_epoch_core_direct pos delivery hclock hacts relays unforgeable
       noCut slots admitted fits prompt anchored anchorSlot anchorBoundary chain nonzero votes
       beginOk nextOk beginTimeOk endTimeOk fresh complete safe online started upAt acts
       restarts receiverKnown receiverClock restartsAt upToDate known
       (fun j lj tj le knownJ _ _ _ => Or.inl (rootFinal j le lj knownJ)) (honestAt v honest)
-      -- The voter is in the moved count, so it restarted long before its votes and signings.
-      (voterRestarts_of_upHonest x hclock hacts firstRoom honest)
-      (signerRestarts_of_upHonest x hclock hacts firstRoom honest) active
+      -- The voter is in the moved count, so it meets the condition at its votes and signings.
+      (fun n s c t l a ix vote low high => voterCondition_of_upHonest x hclock hacts loRoom loSince
+        honest upSlots n s c t l a ix vote (loFirst.trans low) high)
+      (fun n l t data known clock may low high => signerCondition_of_upHonest x hclock hacts loRoom
+        loSince honest upSlots n l t data known clock may (loFirst.trans low) high) active
       voterOnline voterStarted duty with support | found
     · exact support.resolve_right covered
     · exact False.elim (collision found)
-  apply Store.isAncestor_getHead_of_duty_support (J := UpHonest x (first - ΔW) time)
-    (fun v => (∃ o t₁, ComesOnlineAt x v o t₁ ∧ t₁ ≤ first) ∧
+  apply Store.isAncestor_getHead_of_duty_support (J := UpHonest x (lo - ΔW) time)
+    (fun v => UpAtSlotStarts x v since time ∧ ((∃ o t₁, ComesOnlineAt x v o t₁ ∧ t₁ ≤ first) ∧
       ∃ slot committeeIndex, begin ≤ slot ∧ slot < next ∧
         assignment.committee v slot = some committeeIndex ∧
         ∀ deadline, IsAttestationDeadline fork config genesisTimeMs slot deadline →
           ∃ i, (x.cfg i).clock v = some deadline ∧ (x.cfg i).nodes v ≠ none ∧
-            v ∉ (x.cfg i).crashed)
+            v ∉ (x.cfg i).crashed))
     within lower stateOk tree (coverage.resolve_left covered) known ?_
     (Store.block_ok_iff.mp parentOk) parentAbove supported (by convert majority) headOk
   -- A duty voter with stake supports the block, so its counted vote dates the block.
@@ -675,7 +692,8 @@ private theorem isAncestor_getHead_of_duty_epoch_core_direct
     (fun _ => Store.ForwardReachable.anchor anchored) (k + 1) w lk receiverKnown).1
   obtain ⟨current, currentOk, _, _⟩ := forward.slots_le_current slots (UInt64.le_of_eq anchorSlot)
   obtain ⟨v, member⟩ : Finset.Nonempty
-      {v ∈ ((unslashedActiveBalances state).map (·.1)).toFinset | v ∈ UpHonest x (first - ΔW) time ∧
+      {v ∈ ((unslashedActiveBalances state).map (·.1)).toFinset |
+        v ∈ UpHonest x (lo - ΔW) time ∧ UpAtSlotStarts x v since time ∧
         ((∃ o t₁, ComesOnlineAt x v o t₁ ∧ t₁ ≤ first) ∧
         ∃ slot committeeIndex, begin ≤ slot ∧ slot < next ∧
           assignment.committee v slot = some committeeIndex ∧
@@ -704,7 +722,7 @@ theorem isAncestor_getHead_of_duty_epoch_direct
     (hclock : ClockAtTime x.toObservedRun) (hacts : ActsWithinSkew 0 x.toObservedRun)
     (relays : RelaysWithin IsBlockOrEnvelope ΔR x) (unforgeable : UnforgeableOnRun x)
     (noCut : NoCrashDuring x.toObservedRun) (slots : 0 < config.SLOT_DURATION_MS)
-    {first time : ℕ} (admitted : BlocksAdmitted x 0 (ΔR + Δ) time)
+    {since first time : ℕ} (admitted : BlocksAdmitted x 0 (ΔR + Δ) time)
     (fits : DelayFits fork config genesisTimeMs (ΔR + Δ)) (prompt : Prompt x time)
     (anchored : getForkchoiceStore config anchorState anchorBlock = .ok anchor)
     (sound : Invariant anchorState)
@@ -731,7 +749,9 @@ theorem isAncestor_getHead_of_duty_epoch_direct
     (nonzero : HeldBlockStateRootsNonzero x time)
     -- The anchor parent is assumed absent.
     (anchorParent : AnchorParentAbsent x time)
-    {root : Root} (safe : HonestHeadsCover x 0 ΔW root first time) (firstRoom : ΔW ≤ first)
+    {root : Root} (safe : HonestHeadsCover x 0 ΔW root since first time)
+    -- The counted voters' window starts `ΔW` before `lo`, at most the first time and `since`.
+    {lo : ℕ} (loFirst : lo ≤ first) (loSince : lo ≤ since) (loRoom : ΔW ≤ lo)
     {block : BeaconBlock preset fork}
     -- Each up-to-date honest head read right after a tick at the time is above the block's parent.
     (parentSafe : ∀ u n l head, x.lbl n = .tick u → RestartsBefore x 0 ΔW n u →
@@ -745,8 +765,6 @@ theorem isAncestor_getHead_of_duty_epoch_direct
     {k : ℕ} (acts : x.lbl k = .tick w) (restarts : RestartsBefore x 0 ΔW k w)
     {lk : Local _ _ _} (receiverKnown : (x.cfg (k + 1)).nodes w = some lk)
     (receiverClock : (x.cfg (k + 1)).clock w = some time)
-    -- It is restarted long enough before its ticks at slot starts up to its reading.
-    (restartsAt : RestartsFromSlots x 0 ΔW w time)
     (upToDate : UpToDate config checks sources time lk.st.view lk.st.state)
     (known : lk.st.state.blocks[root]? = some block)
     {state : BeaconState preset fork} {nodes : List ForkChoiceNode} {head : ForkChoiceNode}
@@ -768,7 +786,11 @@ theorem isAncestor_getHead_of_duty_epoch_direct
         computeTimeAtSlotMs config genesisTimeMs following = .ok start →
         ∃ i, (x.cfg i).clock w = some start.toNat ∧ (x.cfg i).nodes w ≠ none ∧
           w ∉ (x.cfg i).crashed) ∧
-      -- The counted voters are up and honest from the first time to the receiver's reading.
+      -- It is restarted long enough before its ticks at those slot starts.
+      RestartsFromSlots x 0 ΔW w beginTime.toNat endTime.toNat ∧
+      -- The counted voters are up and honest from `ΔW` before `lo` to the receiver's reading.
+      --
+      -- They are up at each slot start after `since`, up to that reading.
       --
       -- They came online by the first time.
       --
@@ -778,7 +800,7 @@ theorem isAncestor_getHead_of_duty_epoch_direct
           lk.st.state.boostScore config <
         2 * Models.stake (fun v => balanceAt state v.toNat)
           {v ∈ ((unslashedActiveBalances state).map (·.1)).toFinset |
-            v ∈ UpHonest x (first - ΔW) time ∧
+            v ∈ UpHonest x (lo - ΔW) time ∧ UpAtSlotStarts x v since time ∧
             ((∃ o t₁, ComesOnlineAt x v o t₁ ∧ t₁ ≤ first) ∧
             ∃ slot committeeIndex, begin ≤ slot ∧ slot < next ∧
               assignment.committee v slot = some committeeIndex ∧
@@ -790,8 +812,9 @@ theorem isAncestor_getHead_of_duty_epoch_direct
   isAncestor_getHead_of_duty_epoch_core_direct pos delivery hclock hacts relays unforgeable noCut
     slots admitted fits prompt anchored anchorSlot anchorBoundary
     (finalized_prefix_of_chain_direct x anchored sound slots anchorSlot chain inHorizon) nonzero
-    anchorParent safe firstRoom parentSafe online started acts restarts receiverKnown receiverClock
-    restartsAt upToDate known stateOk
+    anchorParent safe loFirst loSince loRoom parentSafe online started acts restarts receiverKnown
+    receiverClock
+    upToDate known stateOk
     (justified_registry_within_limit_direct x anchored sound slots anchorSlot inHorizon room
       receiverKnown receiverClock le_rfl stateOk)
     tree coverage margin headOk
@@ -810,7 +833,7 @@ theorem isAncestor_getHead_of_duty_epoch_or_accountable_direct
     (hclock : ClockAtTime x.toObservedRun) (hacts : ActsWithinSkew 0 x.toObservedRun)
     (relays : RelaysWithin IsBlockOrEnvelope ΔR x) (unforgeable : UnforgeableOnRun x)
     (noCut : NoCrashDuring x.toObservedRun) (slots : 0 < config.SLOT_DURATION_MS)
-    {first time : ℕ} (admitted : BlocksAdmitted x 0 (ΔR + Δ) time)
+    {since first time : ℕ} (admitted : BlocksAdmitted x 0 (ΔR + Δ) time)
     (fits : DelayFits fork config genesisTimeMs (ΔR + Δ)) (prompt : Prompt x time)
     (anchored : getForkchoiceStore config anchorState anchorBlock = .ok anchor)
     (sound : Invariant anchorState)
@@ -833,7 +856,9 @@ theorem isAncestor_getHead_of_duty_epoch_or_accountable_direct
     (nonzero : HeldBlockStateRootsNonzero x time)
     -- The anchor parent is assumed absent.
     (anchorParent : AnchorParentAbsent x time)
-    {root : Root} (safe : HonestHeadsCover x 0 ΔW root first time) (firstRoom : ΔW ≤ first)
+    {root : Root} (safe : HonestHeadsCover x 0 ΔW root since first time)
+    -- The counted voters' window starts `ΔW` before `lo`, at most the first time and `since`.
+    {lo : ℕ} (loFirst : lo ≤ first) (loSince : lo ≤ since) (loRoom : ΔW ≤ lo)
     {block : BeaconBlock preset fork}
     -- Each up-to-date honest head read right after a tick at the time is above the block's parent.
     (parentSafe : ∀ u n l head, x.lbl n = .tick u → RestartsBefore x 0 ΔW n u →
@@ -847,8 +872,6 @@ theorem isAncestor_getHead_of_duty_epoch_or_accountable_direct
     {k : ℕ} (acts : x.lbl k = .tick w) (restarts : RestartsBefore x 0 ΔW k w)
     {lk : Local _ _ _} (receiverKnown : (x.cfg (k + 1)).nodes w = some lk)
     (receiverClock : (x.cfg (k + 1)).clock w = some time)
-    -- It is restarted long enough before its ticks at slot starts up to its reading.
-    (restartsAt : RestartsFromSlots x 0 ΔW w time)
     (upToDate : UpToDate config checks sources time lk.st.view lk.st.state)
     (known : lk.st.state.blocks[root]? = some block)
     {state : BeaconState preset fork} {nodes : List ForkChoiceNode} {head : ForkChoiceNode}
@@ -870,7 +893,11 @@ theorem isAncestor_getHead_of_duty_epoch_or_accountable_direct
         computeTimeAtSlotMs config genesisTimeMs following = .ok start →
         ∃ i, (x.cfg i).clock w = some start.toNat ∧ (x.cfg i).nodes w ≠ none ∧
           w ∉ (x.cfg i).crashed) ∧
-      -- The counted voters are up and honest from the first time to the receiver's reading.
+      -- It is restarted long enough before its ticks at those slot starts.
+      RestartsFromSlots x 0 ΔW w beginTime.toNat endTime.toNat ∧
+      -- The counted voters are up and honest from `ΔW` before `lo` to the receiver's reading.
+      --
+      -- They are up at each slot start after `since`, up to that reading.
       --
       -- They came online by the first time.
       --
@@ -880,7 +907,7 @@ theorem isAncestor_getHead_of_duty_epoch_or_accountable_direct
           lk.st.state.boostScore config <
         2 * Models.stake (fun v => balanceAt state v.toNat)
           {v ∈ ((unslashedActiveBalances state).map (·.1)).toFinset |
-            v ∈ UpHonest x (first - ΔW) time ∧
+            v ∈ UpHonest x (lo - ΔW) time ∧ UpAtSlotStarts x v since time ∧
             ((∃ o t₁, ComesOnlineAt x v o t₁ ∧ t₁ ≤ first) ∧
             ∃ slot committeeIndex, begin ≤ slot ∧ slot < next ∧
               assignment.committee v slot = some committeeIndex ∧
@@ -900,9 +927,9 @@ theorem isAncestor_getHead_of_duty_epoch_or_accountable_direct
     chain | evidence
   · exact .inl (isAncestor_getHead_of_duty_epoch_core_direct pos delivery hclock hacts relays
       unforgeable noCut slots admitted fits prompt anchored anchorSlot anchorBoundary chain nonzero
-      anchorParent safe firstRoom parentSafe online started acts restarts receiverKnown
+      anchorParent safe loFirst loSince loRoom parentSafe online started acts restarts receiverKnown
       receiverClock
-      restartsAt upToDate known stateOk
+      upToDate known stateOk
       (justified_registry_within_limit_direct x anchored sound slots anchorSlot inHorizon room
         receiverKnown receiverClock le_rfl stateOk)
       tree coverage margin headOk)

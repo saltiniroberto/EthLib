@@ -119,7 +119,7 @@ open Framework.RealStsMulticastMultisetLog in
 
 The receiver came online by the next slot start and is up at a step where its clock reads it.
 
-It is restarted long enough before its ticks at slot starts up to its later tick `k`.
+It is restarted long enough before its ticks at slot starts after `since`, up to its later tick `k`.
 
 Right after that tick this floor holds, or honest stores up to its reading collide. -/
 theorem latest_signed_of_prompt_direct
@@ -153,8 +153,11 @@ theorem latest_signed_of_prompt_direct
     (laterActs : x.lbl k = .tick w) (laterRestarts : RestartsBefore x 0 ΔW k w)
     {lk : Local _ _ _} (laterKnown : (x.cfg (k + 1)).nodes w = some lk)
     (laterClock : (x.cfg (k + 1)).clock w = some tk) (after : following.toNat < tk)
-    -- It is restarted long enough before its ticks at slot starts up to that reading.
-    (restartsSlots : RestartsFromSlots x 0 ΔW w tk)
+    -- It is restarted long enough before its ticks at the slot starts after `since`, up to then.
+    --
+    -- The next slot start is after `since`.
+    {since : ℕ} (restartsSlots : RestartsFromSlots x 0 ΔW w since tk)
+    (sinceBefore : since < following.toNat)
     -- The voter is not corrupted at that step, so at no earlier one.
     (honest : v ∉ (x.cfg k).adv)
     -- Each duty vote's voter reads the finalized checkpoint the receiver holds at the slot start.
@@ -183,7 +186,8 @@ theorem latest_signed_of_prompt_direct
     have back := own_clock_mono x laterClock receiverClock (by omega)
     omega
   -- It is a tick at a slot start up to the later reading, so its restarts are early enough.
-  have restarts := restartsSlots next following followingOk after.le j acts receiverClock
+  have restarts := restartsSlots next following followingOk sinceBefore after.le j acts
+    receiverClock
   exact latest_signed_of_duty_direct pos delivery hclock hacts relays unforgeable noCut slots
     admitted anchored anchorSlot anchorBoundary nextOk deadline sound positive window votes duty
     online started up followingOk fits

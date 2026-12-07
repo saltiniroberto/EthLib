@@ -142,6 +142,63 @@ private theorem restartsBefore_of_moved_upHonest
   fun _ _ tick clock low high =>
     restartsBefore_of_upHonest x hclock hacts mem tick clock (by omega) (by omega) high.le
 
+/-- A member of an honest set came online with a reading at most the set's start. -/
+theorem comesOnline_of_upHonest_direct
+    (x : Framework.RealStsMulticastMultisetLog.Exec
+      (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
+    (hclock : Framework.RealStsMulticastMultisetLog.ClockAtTime x.toObservedRun)
+    {first last : ℕ} {v : ValidatorIndex} (mem : v ∈ UpHonest x first last)
+    (ordered : first ≤ last) :
+    ∃ o t, ComesOnlineAt x v o t ∧ t ≤ first := by
+  have exists_step : ∃ i, (first : ℝ) ≤ x.stamp (i + 1) := by
+    obtain ⟨i, hi⟩ := x.progress first
+    exact ⟨i, hi.trans (x.mono i)⟩
+  classical
+  obtain ⟨hi, hmin⟩ := (Nat.find_eq_iff exists_step).mp rfl
+  set i := Nat.find exists_step
+  have cast : (first : ℝ) ≤ last := by exact_mod_cast ordered
+  have entered : x.stamp i ≤ last := by
+    by_cases zero : i = 0
+    · rw [zero, x.stamp_zero]
+      exact_mod_cast Nat.zero_le last
+    · obtain ⟨j, hj⟩ : ∃ j, i = j + 1 := ⟨i - 1, by omega⟩
+      have before : x.stamp i < first := by
+        rw [hj]
+        exact lt_of_not_ge (hmin j (by omega))
+      linarith
+  obtain ⟨-, known, -⟩ := mem i hi entered
+  obtain ⟨m, lt, t, online⟩ := exists_comesOnlineAt_of_nodes x i v known
+  refine ⟨m, t, online, ?_⟩
+  have h1 := clock_le_stamp x hclock online.2.2
+  obtain ⟨j, hj⟩ : ∃ j, i = j + 1 := ⟨i - 1, by omega⟩
+  have before : x.stamp i < first := by
+    rw [hj]
+    exact lt_of_not_ge (hmin j (by omega))
+  have h2 : x.stamp m ≤ x.stamp i := x.stamp_mono lt.le
+  exact_mod_cast (by linarith : (t : ℝ) ≤ first)
+
+/-- A member of an honest set, read at its own tick inside the window, meets the receiver condition.
+
+The set starts `ΔW` before `lo`, with `lo` at most `since` and the reading; row d is asked of it. -/
+theorem receiverCondition_of_member
+    (x : Framework.RealStsMulticastMultisetLog.Exec
+      (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
+    (hclock : Framework.RealStsMulticastMultisetLog.ClockAtTime x.toObservedRun)
+    (hacts : Framework.RealStsMulticastMultisetLog.ActsWithinSkew 0 x.toObservedRun)
+    {ΔW lo since hi m t : ℕ} {v : ValidatorIndex} (room : ΔW ≤ lo) (loSince : lo ≤ since)
+    (mem : v ∈ UpHonest x (lo - ΔW) hi)
+    (tick : x.lbl m = .tick v) (clock : (x.cfg (m + 1)).clock v = some t)
+    (low : lo ≤ t) (high : t ≤ hi) (up : UpAtSlotStarts x v since t) :
+    ReceiverCondition x 0 ΔW v since m t := by
+  refine ⟨?_, ?_, ?_, up⟩
+  · exact restartsBefore_of_upHonest x hclock hacts mem tick clock (by omega) (by omega) high
+  · intro slot start _ after le j tickJ clockJ
+    exact restartsBefore_of_upHonest x hclock hacts mem tickJ clockJ (by omega) (by omega)
+      (le.trans high)
+  · obtain ⟨o, t₁, online, started⟩ :=
+      comesOnline_of_upHonest_direct x hclock mem (by omega : lo - ΔW ≤ hi)
+    exact ⟨o, t₁, online, by omega⟩
+
 /-- A member of the moved honest set restarted long before its last tick before each signing.
 
 The signings are those with a reading in the window. -/
@@ -183,6 +240,114 @@ private theorem voterRestarts_of_upHonest
   fun _ _ _ t _ _ _ _ low high m _ tick _ _ _ clock _ _ =>
     restartsBefore_of_moved_upHonest x hclock hacts room mem m t tick clock low high
 
+/-- A member of the moved honest set, up at its slot starts, meets the condition before signings.
+
+The signings are those with a reading in the window. -/
+private theorem signerCondition_of_upHonest
+    (x : Framework.RealStsMulticastMultisetLog.Exec
+      (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
+    (hclock : Framework.RealStsMulticastMultisetLog.ClockAtTime x.toObservedRun)
+    (hacts : Framework.RealStsMulticastMultisetLog.ActsWithinSkew 0 x.toObservedRun)
+    {ΔW lo since hi : ℕ} {v : ValidatorIndex} (room : ΔW ≤ lo) (loSince : lo ≤ since)
+    (mem : v ∈ UpHonest x (lo - ΔW) hi) (up : UpAtSlotStarts x v since hi) :
+    ∀ n (l : Framework.RealStsMulticastMultisetLog.Local _ _ _) t data,
+      (x.cfg n).nodes v = some l → (x.cfg n).clock v = some t →
+      MaySign config checks sources anchorState anchorBlock assignment genesisTimeMs v t
+        l.st.view l.st.state data →
+      lo ≤ t → t < hi →
+      ∀ m < n, x.lbl m = .tick v → (∀ j, m < j → j < n → x.lbl j ≠ .tick v) →
+        ∀ lm : Framework.RealStsMulticastMultisetLog.Local _ _ _,
+          (x.cfg (m + 1)).nodes v = some lm → (x.cfg (m + 1)).clock v = some t →
+          lm.st.state = l.st.state → lm.st.view ⊆ l.st.view →
+          ReceiverCondition x 0 ΔW v since m t :=
+  fun _ _ _ _ _ _ _ low high _ _ tick _ _ _ clock _ _ =>
+    receiverCondition_of_member x hclock hacts room loSince mem tick clock low high.le
+      (up.mono le_rfl high.le)
+
+/-- A member of the moved honest set, up at its slot starts, meets the condition before each vote.
+
+The votes are those with a reading in the window. -/
+private theorem voterCondition_of_upHonest
+    (x : Framework.RealStsMulticastMultisetLog.Exec
+      (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
+    (hclock : Framework.RealStsMulticastMultisetLog.ClockAtTime x.toObservedRun)
+    (hacts : Framework.RealStsMulticastMultisetLog.ActsWithinSkew 0 x.toObservedRun)
+    {ΔW lo since hi : ℕ} {v : ValidatorIndex} (room : ΔW ≤ lo) (loSince : lo ≤ since)
+    (mem : v ∈ UpHonest x (lo - ΔW) hi) (up : UpAtSlotStarts x v since hi) :
+    ∀ n slot committeeIndex t l attestation indexed,
+      VoteAt x v slot committeeIndex t n l attestation indexed → lo ≤ t → t < hi →
+      ∀ m < n, x.lbl m = .tick v → (∀ j, m < j → j < n → x.lbl j ≠ .tick v) →
+        ∀ lm : Framework.RealStsMulticastMultisetLog.Local _ _ _,
+          (x.cfg (m + 1)).nodes v = some lm → (x.cfg (m + 1)).clock v = some t →
+          lm.st.state = l.st.state → lm.st.view ⊆ l.st.view →
+          ReceiverCondition x 0 ΔW v since m t :=
+  fun _ _ _ _ _ _ _ _ low high _ _ tick _ _ _ clock _ _ =>
+    receiverCondition_of_member x hclock hacts room loSince mem tick clock low high.le
+      (up.mono le_rfl high.le)
+
+/-! ## Slot starts -/
+
+/-- The start time of a slot, as a number. -/
+theorem slot_start_toNat {slot : Slot} {start : UInt64}
+    (startOk : computeTimeAtSlotMs config genesisTimeMs slot = .ok start) :
+    start.toNat = genesisTimeMs.toNat + slot.toNat * config.SLOT_DURATION_MS.toNat := by
+  obtain ⟨start', startOk', value, -⟩ :=
+    exists_timeAtSlotMs_of_le (UInt64.le_iff_toNat_le.mpr (Nat.le_refl slot.toNat)) startOk
+  rw [startOk, Except.ok.injEq] at startOk'
+  subst startOk'
+  exact value
+
+/-- A slot start is strictly before the start of each later slot. -/
+theorem slot_start_lt {early late : Slot} {earlyTime lateTime : UInt64}
+    (slots : 0 < config.SLOT_DURATION_MS)
+    (earlyOk : computeTimeAtSlotMs config genesisTimeMs early = .ok earlyTime)
+    (lateOk : computeTimeAtSlotMs config genesisTimeMs late = .ok lateTime)
+    (lt : early.toNat < late.toNat) : earlyTime.toNat < lateTime.toNat := by
+  have e := slot_start_toNat earlyOk
+  have l := slot_start_toNat lateOk
+  have positive : 0 < config.SLOT_DURATION_MS.toNat := by
+    have := UInt64.lt_iff_toNat_lt.mp slots
+    simpa using this
+  have step : (early.toNat + 1) * config.SLOT_DURATION_MS.toNat ≤
+      late.toNat * config.SLOT_DURATION_MS.toNat := Nat.mul_le_mul_right _ lt
+  rw [Nat.succ_mul] at step
+  omega
+
+/-- A slot start is at most the start of each slot from it on. -/
+theorem slot_start_le {early late : Slot} {earlyTime lateTime : UInt64}
+    (earlyOk : computeTimeAtSlotMs config genesisTimeMs early = .ok earlyTime)
+    (lateOk : computeTimeAtSlotMs config genesisTimeMs late = .ok lateTime)
+    (le : early ≤ late) : earlyTime.toNat ≤ lateTime.toNat := by
+  rw [slot_start_toNat earlyOk, slot_start_toNat lateOk]
+  have := Nat.mul_le_mul_right config.SLOT_DURATION_MS.toNat (UInt64.le_iff_toNat_le.mp le)
+  omega
+
+/-- The start of the slot after a slot before `next` is at most the start of `next`. -/
+theorem next_slot_start_le {slot following next : Slot} {followingTime endTime : UInt64}
+    (lt : slot < next) (nextOk : addChecked slot 1 = .ok following)
+    (followingOk : computeTimeAtSlotMs config genesisTimeMs following = .ok followingTime)
+    (endOk : computeTimeAtSlotMs config genesisTimeMs next = .ok endTime) :
+    followingTime.toNat ≤ endTime.toNat := by
+  have followingNat := (addChecked_ok_iff.mp nextOk).2
+  simp only [UInt64.toNat_one] at followingNat
+  have ltNat := UInt64.lt_iff_toNat_lt.mp lt
+  rw [slot_start_toNat followingOk, slot_start_toNat endOk]
+  have := Nat.mul_le_mul_right config.SLOT_DURATION_MS.toNat
+    (show following.toNat ≤ next.toNat by omega)
+  omega
+
+/-- The start of a slot is strictly before the start of the slot after each slot from it on. -/
+theorem slot_start_lt_next {early slot following : Slot} {earlyTime followingTime : UInt64}
+    (slots : 0 < config.SLOT_DURATION_MS)
+    (earlyOk : computeTimeAtSlotMs config genesisTimeMs early = .ok earlyTime)
+    (le : early ≤ slot) (nextOk : addChecked slot 1 = .ok following)
+    (followingOk : computeTimeAtSlotMs config genesisTimeMs following = .ok followingTime) :
+    earlyTime.toNat < followingTime.toNat := by
+  have followingNat := (addChecked_ok_iff.mp nextOk).2
+  simp only [UInt64.toNat_one] at followingNat
+  have leNat := UInt64.le_iff_toNat_le.mp le
+  exact slot_start_lt slots earlyOk followingOk (by omega)
+
 /-! ## Votes on the wire -/
 
 /-- A validator signs a vote with a target, in a message on the wire by a real time.
@@ -199,13 +364,13 @@ def SignsTarget
 
 Each counted validator is active in the pulled-up state, up and honest from `first` to `last`.
 
-It signs the target by the real time of that step, or lies outside the past committees.
+It is up at each slot start after `since`, and signs the target by then or is not a participant.
 
 Three times their stake covers three times the computed support plus `margin`. -/
 def HonestTargetVotes
     (x : Framework.RealStsMulticastMultisetLog.Exec
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
-    (first last : ℕ) (margin : ℕ) (u : ValidatorIndex) (n : ℕ) (head : Root) : Prop :=
+    (since first last : ℕ) (margin : ℕ) (u : ValidatorIndex) (n : ℕ) (head : Root) : Prop :=
   ∀ l t, (x.cfg n).nodes u = some l → (x.cfg n).clock u = some t →
   ∀ state support target slot epochStart lastSlot participants,
     l.st.state.getPulledUpHeadState config head = .ok state →
@@ -216,7 +381,7 @@ def HonestTargetVotes
     subChecked slot 1 = .ok lastSlot →
     l.st.state.getCommitteesBetweenSlots head epochStart lastSlot = .ok participants →
     ∃ voters : Finset ValidatorIndex,
-      (∀ v ∈ voters, v ∈ UpHonest x first last ∧
+      (∀ v ∈ voters, v ∈ UpHonest x first last ∧ UpAtSlotStarts x v since last ∧
         v ∈ (getActiveValidatorIndices state (getCurrentEpoch state)).toFinset ∧
         (SignsTarget x v target (x.stamp n) ∨ v ∉ participants)) ∧
       3 * support.toNat + margin ≤ 3 * stake (fun v => balanceAt state v.toNat) voters
@@ -225,13 +390,13 @@ def HonestTargetVotes
 
 The stores are read right after a tick of their own, their clocks from the first time to the last.
 
-The signer is up and honest from the set's start, and not corrupted where the wire has its vote.
+The signer is up and honest from the set's start, and up at each slot start after `since`.
 
-The real time of that step is at most the real time of the store's step. -/
+It is not corrupted where the wire has its vote, at a step no later than the store's. -/
 def JustifiedHonestlySigned
     (x : Framework.RealStsMulticastMultisetLog.Exec
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
-    (epoch : Epoch) (lo first last : ℕ) : Prop :=
+    (epoch : Epoch) (lo since first last : ℕ) : Prop :=
   ∀ w k l t (slot : Slot), x.lbl k = .tick w → (x.cfg (k + 1)).nodes w = some l →
     (x.cfg (k + 1)).clock w = some t → first ≤ t → t ≤ last →
     UpToDate config checks sources t l.st.view l.st.state →
@@ -240,7 +405,8 @@ def JustifiedHonestlySigned
     -- A validator not corrupted there signed a vote with that checkpoint as its target.
     --
     -- The vote is of a slot before the store's current slot, in a message on the wire by then.
-    ∃ v ∈ UpHonest x lo last, ∃ i, v ∉ (x.cfg i).adv ∧ x.stamp i ≤ x.stamp (k + 1) ∧
+    ∃ v ∈ UpHonest x lo last, UpAtSlotStarts x v since last ∧
+      ∃ i, v ∉ (x.cfg i).adv ∧ x.stamp i ≤ x.stamp (k + 1) ∧
       ∃ m ∈ sentOf (x.cfg i), ∃ data,
         (v, data) ∈ statements config checks anchorState anchorBlock m ∧
         data.target = l.st.state.justifiedCheckpoint ∧ data.slot < slot
@@ -252,13 +418,13 @@ open Classical in
 
 The states are those where an up-to-date honest store counts votes, its clock within the interval.
 
-The Byzantine validators are those not up and honest throughout a window.
+The Byzantine validators are those not up and honest throughout a window, or skipping a slot start.
 
-The window runs from `windowFirst` to `last`. -/
+The window runs from `windowFirst` to `last`, the slot starts from `since` to `last`. -/
 def ByzantineCountedStake
     (x : Framework.RealStsMulticastMultisetLog.Exec
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
-    (epoch : Epoch) (windowFirst first last : ℕ) : Prop :=
+    (epoch : Epoch) (windowFirst since first last : ℕ) : Prop :=
   ∀ w k l t (state : BeaconState preset fork) (total : Gwei),
     (x.cfg k).nodes w = some l → (x.cfg k).clock w = some t → first ≤ t → t ≤ last →
     UpToDate config checks sources t l.st.view l.st.state →
@@ -270,7 +436,8 @@ def ByzantineCountedStake
     --
     -- The quorum voters are the unslashed validators active in the state's epoch or the one before.
     3 * stake (fun v => balanceAt state v.toNat)
-        {v ∈ quorumVoters state | v ∉ UpHonest x windowFirst last} <
+        {v ∈ quorumVoters state |
+          ¬ (v ∈ UpHonest x windowFirst last ∧ UpAtSlotStarts x v since last)} <
       2 * total.toNat
 
 /-- Every honest checkpoint state read up to a time has active stake at most the cap.
@@ -393,12 +560,12 @@ def ReceiverWindowExitsNearWith
     (x : Framework.RealStsMulticastMultisetLog.Exec
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
     (ΔW : ℕ) (parentEpoch : Epoch) (source : BeaconState preset fork) (firstSlot : Slot)
-    (first last : ℕ) (reserve : ℕ) : Prop :=
+    (since first last : ℕ) (reserve : ℕ) : Prop :=
   ∀ w k l t (head : ForkChoiceNode) (current finish : Slot) (receiverEpoch : Epoch),
     (x.cfg k).nodes w = some l → (x.cfg k).clock w = some t → first ≤ t → t ≤ last →
     (∀ m < k, x.lbl m = .tick w → (∀ j, m < j → j < k → x.lbl j ≠ .tick w) →
       ∀ lm, (x.cfg (m + 1)).nodes w = some lm → (x.cfg (m + 1)).clock w = some t →
-      lm.st.state = l.st.state → lm.st.view ⊆ l.st.view → RestartsBefore x 0 ΔW m w) →
+      lm.st.state = l.st.state → lm.st.view ⊆ l.st.view → ReceiverCondition x 0 ΔW w since m t) →
     UpToDate config checks sources t l.st.view l.st.state →
     l.st.state.getHead config = .ok head →
     l.st.state.getCurrentSlot config = .ok current → subChecked current 1 = .ok finish →

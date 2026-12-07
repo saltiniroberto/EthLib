@@ -242,15 +242,21 @@ def EarlyJustifiedReadsSource
 
 The receivers are up to date at their own clocks, from the caller's reading at the call on.
 
+Each meets the receiver condition since `since` at the last tick before its step.
+
 Two honest stores may collide instead. -/
 def NearJustifiedReadsSource
     (x : Framework.RealStsMulticastMultisetLog.Exec
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
-    (parentRoot : Root) (parent : BeaconBlock preset fork) (u : ValidatorIndex) (call last : ℕ)
-    (checkpoint : Checkpoint) (bound : Epoch) : Prop :=
+    (ΔW : ℕ) (parentRoot : Root) (parent : BeaconBlock preset fork) (u : ValidatorIndex)
+    (since call last : ℕ) (checkpoint : Checkpoint) (bound : Epoch) : Prop :=
   ∀ tu, (x.cfg call).clock u = some tu →
   ∀ w k l t (head : ForkChoiceNode) epoch,
     (x.cfg k).nodes w = some l → (x.cfg k).clock w = some t → tu ≤ t → t ≤ last →
+    -- The last tick before the step, which left its store, meets the receiver condition.
+    (∀ m < k, x.lbl m = .tick w → (∀ j, m < j → j < k → x.lbl j ≠ .tick w) →
+      ∀ lm, (x.cfg (m + 1)).nodes w = some lm → (x.cfg (m + 1)).clock w = some t →
+      lm.st.state = l.st.state → lm.st.view ⊆ l.st.view → ReceiverCondition x 0 ΔW w since m t) →
     UpToDate config checks sources t l.st.view l.st.state →
     l.st.state.getHead config = .ok head →
     l.st.state.blocks[parentRoot]? = some parent →

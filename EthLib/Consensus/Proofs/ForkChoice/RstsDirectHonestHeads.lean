@@ -43,7 +43,7 @@ Otherwise its justified checkpoint descends from the root, or bounded honest sto
 
 The receiver is read right after a tick in the next slot or later, and is up at the next slot start.
 
-It is restarted long enough before its ticks at slot starts up to then. -/
+It is restarted long enough before its ticks at slot starts after `since`, up to the next one. -/
 theorem latest_rank_of_voteAt_direct
     {x : Exec (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs
       anchor)} {Δ ΔW ΔR : ℕ} (pos : 0 < Δ) (delivery : Delivery x 0 Δ ΔW)
@@ -83,8 +83,11 @@ theorem latest_rank_of_voteAt_direct
     {lk : Local _ _ _} (receiverKnown : (x.cfg (k + 1)).nodes w = some lk)
     (receiverClock : (x.cfg (k + 1)).clock w = some time)
     (boundaryLe : followingTime.toNat ≤ time)
-    -- It is restarted long enough before its ticks at slot starts up to its reading.
-    (restartsAt : RestartsFromSlots x 0 ΔW w time)
+    -- It is restarted long enough before its ticks at slot starts after `since`, up to the next.
+    --
+    -- The next slot start is after `since`.
+    {since : ℕ} (restartsAt : RestartsFromSlots x 0 ΔW w since followingTime.toNat)
+    (sinceLt : since < followingTime.toNat)
     (upToDate : UpToDate config checks sources time lk.st.view lk.st.state)
     -- The voter is not corrupted at the receiver's tick, so at no earlier step.
     (honest : v ∉ (x.cfg k).adv)
@@ -177,8 +180,8 @@ theorem latest_rank_of_voteAt_direct
         have := own_clock_mono x receiverClock boundaryClock (by omega)
         omega
       exact ⟨boundary, lb, boundaryActs, restartsAt followingSlot followingTime followingTimeOk
-        boundaryLe boundary boundaryActs boundaryClock, boundaryKnown, boundaryClock, boundaryUp,
-        boundaryBefore⟩
+        sinceLt le_rfl boundary boundaryActs boundaryClock, boundaryKnown, boundaryClock,
+        boundaryUp, boundaryBefore⟩
   -- The voter's head block is delivered by that tick too.
   rcases blocks_or_justified_covers_direct x pos delivery hclock hacts relays admitted anchored
       anchorSlot anchorBoundary chain vote.known arrivalActs arrivalRestarts arrivalKnown
@@ -240,7 +243,7 @@ open Framework.RealStsMulticastMultisetLog in
 
 Otherwise bounded honest stores collide, or a store's finalized checkpoints give evidence.
 
-The store is read right after a tick, restarted long enough before it and its slot-start ticks.
+The store is read right after its own tick, where it meets the receiver condition since `since`.
 
 It is up at the slot starts after the slots of its justified epoch, up to its reading. -/
 private theorem justifiedState_or_evidence_direct
@@ -257,8 +260,9 @@ private theorem justifiedState_or_evidence_direct
     (anchorBoundary : isStartSlotAtEpoch preset anchorBlock.slot = .ok true)
     {anchorTime : UInt64}
     (_anchorTimeOk : computeTimeAtSlotMs config genesisTimeMs anchorBlock.slot = .ok anchorTime)
-    (_anchorRoom : ΔW ≤ anchorTime.toNat)
-    (signed : JustifiedHonestlySigned x anchor.justifiedCheckpoint.epoch (anchorTime.toNat - ΔW) 0
+    {since signLo : ℕ} (_signLoAnchor : signLo ≤ anchorTime.toNat) (_signLoSince : signLo ≤ since)
+    (_signRoom : ΔW ≤ signLo)
+    (signed : JustifiedHonestlySigned x anchor.justifiedCheckpoint.epoch (signLo - ΔW) since 0
       last)
     (roots : HeldBlockStateRootsNonzero x last) (absent : AnchorParentAbsent x last)
     {horizon : Epoch} (bounded : HonestStoreEpochsBounded x horizon last)
@@ -267,9 +271,10 @@ private theorem justifiedState_or_evidence_direct
     (heldEarly : HeldStatesBeforeUpgrade x last)
     (enough : HeldRunStakeFloor x pre horizon last)
     (terminal : HeldTerminalStakeFloor x horizon last) :
-    (∀ w k l t, x.lbl k = .tick w → RestartsBefore x 0 ΔW k w →
+    (∀ w k l t, x.lbl k = .tick w →
       (x.cfg (k + 1)).nodes w = some l → (x.cfg (k + 1)).clock w = some t →
-      RestartsFromSlots x 0 ΔW w t → UpAfterJustifiedSlots x w l.st.state t → t ≤ last →
+      ReceiverCondition x 0 ΔW w since k t → UpAfterJustifiedSlots x w l.st.state t →
+      RestartsAfterJustifiedSlots x 0 ΔW w l.st.state t → t ≤ last →
       UpToDate config checks sources t l.st.view l.st.state →
       ∃ state, l.st.state.checkpointState l.st.state.justifiedCheckpoint = .ok state) ∨
     HonestCollision x last ∨
@@ -280,7 +285,7 @@ private theorem justifiedState_or_evidence_direct
     tu ≤ last
   swap
   · push Not at some
-    exact .inl fun w k l t _ _ known clock _ _ inTime =>
+    exact .inl fun w k l t _ known clock _ _ _ inTime =>
       absurd inTime (Nat.not_le.mpr (some w (k + 1) l t known clock))
   obtain ⟨u, n₀, lu, tu, knownU, clockU, inTimeU⟩ := some
   have sound : Invariant anchorState := (DirectSafety.run_justified_separated pre genesis).1
@@ -296,7 +301,8 @@ private theorem justifiedState_or_evidence_direct
   have forward := forwardReachable_direct x (fun _ => Store.ForwardReachable.anchor anchored)
   have anchorLe : anchorBlock.slot ≤ anchorState.slot := UInt64.le_of_eq anchorSlot
   left
-  intro w k l t acts restarts known clock restartsAt upAt hk upToDate
+  intro w k l t acts known clock condition upAt restartsAfter hk upToDate
+  have restarts := condition.1
   by_cases early : l.st.state.justifiedCheckpoint.epoch ≤ anchor.justifiedCheckpoint.epoch
   · exact justifiedState_of_anchor_direct x anchored (k + 1) known early
   have later := UInt64.not_le.mp early
@@ -307,7 +313,7 @@ private theorem justifiedState_or_evidence_direct
   -- An honest validator signed the justified checkpoint before the store's current slot.
   obtain ⟨current, currentOk, -, -⟩ := (forward (k + 1) w l known).1.slots_le_current slots
     anchorLe
-  obtain ⟨v, -, i, honestI, iLe, m, sent, data, member, target, before⟩ :=
+  obtain ⟨v, -, -, i, honestI, iLe, m, sent, data, member, target, before⟩ :=
     signed w k l t current acts known clock (Nat.zero_le _) hk upToDate currentOk later
   -- It signed that vote where it was up, at a duty.
   obtain ⟨k', k'Lt, lv', t', knownV', clockV', upV', duty⟩ :=
@@ -375,9 +381,9 @@ private theorem justifiedState_or_evidence_direct
         by_contra h
         have := own_clock_mono x clock boundaryClock (by omega)
         omega
-      exact ⟨boundary, lb, boundaryActs, restartsAt (data.slot + 1) followingTime
-        followingTimeOk followingLe boundary boundaryActs boundaryClock, boundaryKnown,
-        boundaryClock, boundaryUp, boundaryBefore⟩
+      exact ⟨boundary, lb, boundaryActs, restartsAfter data.slot (data.slot + 1) followingTime
+        (by rw [← target, signedEpoch]) nextOk followingTimeOk followingLe boundary boundaryActs
+        boundaryClock, boundaryKnown, boundaryClock, boundaryUp, boundaryBefore⟩
   have arrivalBound : followingTime.toNat ≤ last := by omega
   have nBound : t' ≤ last := by omega
   -- The vote's tick and the arrival tick are read at their real times, a delay apart.
@@ -469,7 +475,7 @@ open Framework.RealStsMulticastMultisetLog in
 
 Otherwise two honest stores collide by `last`, or direct-safety evidence holds.
 
-Each store is read right after a tick, restarted long enough before it and its slot-start ticks.
+Each store is read right after its own tick, where it meets the receiver condition since `since`.
 
 The claim holds from every start time. -/
 theorem honestHeadsExist_or_evidence_direct
@@ -487,8 +493,9 @@ theorem honestHeadsExist_or_evidence_direct
     (anchorBoundary : isStartSlotAtEpoch preset anchorBlock.slot = .ok true)
     {anchorTime : UInt64}
     (anchorTimeOk : computeTimeAtSlotMs config genesisTimeMs anchorBlock.slot = .ok anchorTime)
-    (anchorRoom : ΔW ≤ anchorTime.toNat)
-    (signed : JustifiedHonestlySigned x anchor.justifiedCheckpoint.epoch (anchorTime.toNat - ΔW) 0
+    {since signLo : ℕ} (signLoAnchor : signLo ≤ anchorTime.toNat) (signLoSince : signLo ≤ since)
+    (signRoom : ΔW ≤ signLo)
+    (signed : JustifiedHonestlySigned x anchor.justifiedCheckpoint.epoch (signLo - ΔW) since 0
       last)
     (roots : HeldBlockStateRootsNonzero x last) (absent : AnchorParentAbsent x last)
     {horizon : Epoch} (bounded : HonestStoreEpochsBounded x horizon last)
@@ -502,10 +509,11 @@ theorem honestHeadsExist_or_evidence_direct
     -- The epoch of the latest 64-bit time plus the history of mixes must fit in 64 bits.
     (seeds : (2 ^ 64 - 1) / (config.SLOT_DURATION_MS.toNat * preset.SLOTS_PER_EPOCH.toNat) +
       preset.EPOCHS_PER_HISTORICAL_VECTOR.toNat < 2 ^ 64) (first : ℕ) :
-    HonestHeadsExist x 0 ΔW first last ∨ HonestCollision x last ∨
+    HonestHeadsExist x 0 ΔW since first last ∨ HonestCollision x last ∨
       HistoricalDirectSafetyEvidence x pre last := by
   rcases justifiedState_or_evidence_direct pos delivery hclock hacts relays unforgeable noCut slots
-      admitted fits prompt votes anchored anchorSlot anchorBoundary anchorTimeOk anchorRoom signed
+      admitted fits prompt votes anchored anchorSlot anchorBoundary anchorTimeOk signLoAnchor
+      signLoSince signRoom signed
       roots absent bounded
       parameters genesis pre heldEarly enough terminal with states | alternative
   · left
@@ -513,8 +521,8 @@ theorem honestHeadsExist_or_evidence_direct
     have history : 2 ≤ preset.EPOCHS_PER_HISTORICAL_VECTOR.toNat := by
       have := parameters.lookahead
       omega
-    intro w k l t acts restarts known clock restartsAt upAt _ inTime upToDate
-    obtain ⟨state, stateOk⟩ := states w k l t acts restarts known clock restartsAt upAt inTime
+    intro w k l t acts known clock condition upAt restartsAfter _ inTime upToDate
+    obtain ⟨state, stateOk⟩ := states w k l t acts known clock condition upAt restartsAfter inTime
       upToDate
     have unknown := absent w (k + 1) l t known clock inTime
     obtain ⟨forward, nodes, tree⟩ := filteredTree_of_justifiedState_direct x anchored sound slots
@@ -530,7 +538,7 @@ open Framework.RealStsMulticastMultisetLog in
 
 Otherwise two honest stores collide by `last`, or direct-safety evidence holds.
 
-Each store is read right after a tick, restarted long enough before it and its slot-start ticks.
+Each store is read right after its own tick, where it meets the receiver condition since `since`.
 
 The claim holds from every start time. -/
 theorem honestHeadsExist_or_evidence_of_gloas_direct
@@ -548,8 +556,9 @@ theorem honestHeadsExist_or_evidence_of_gloas_direct
     (anchorBoundary : isStartSlotAtEpoch preset anchorBlock.slot = .ok true)
     {anchorTime : UInt64}
     (anchorTimeOk : computeTimeAtSlotMs config genesisTimeMs anchorBlock.slot = .ok anchorTime)
-    (anchorRoom : ΔW ≤ anchorTime.toNat)
-    (signed : JustifiedHonestlySigned x anchor.justifiedCheckpoint.epoch (anchorTime.toNat - ΔW) 0
+    {since signLo : ℕ} (signLoAnchor : signLo ≤ anchorTime.toNat) (signLoSince : signLo ≤ since)
+    (signRoom : ΔW ≤ signLo)
+    (signed : JustifiedHonestlySigned x anchor.justifiedCheckpoint.epoch (signLo - ΔW) since 0
       last)
     (roots : HeldBlockStateRootsNonzero x last) (absent : AnchorParentAbsent x last)
     {horizon : Epoch} (bounded : HonestStoreEpochsBounded x horizon last)
@@ -563,12 +572,13 @@ theorem honestHeadsExist_or_evidence_of_gloas_direct
     (weights : config.HeadWeightsFit preset (2 * 10 ^ 17))
     (room : AnchorRegistryRoom preset anchorState horizon)
     (heads : CheckpointHeadWeightCeiling x (2 * 10 ^ 17) last) (first : ℕ) :
-    HonestHeadsExist x 0 ΔW first last ∨ HonestCollision x last ∨
+    HonestHeadsExist x 0 ΔW since first last ∨ HonestCollision x last ∨
       HistoricalDirectSafetyEvidence x pre last := by
   have slots : 0 < config.SLOT_DURATION_MS := UInt64.lt_trans (by decide) weights.slots
   have sound : Invariant anchorState := (DirectSafety.run_justified_separated pre genesis).1
   rcases justifiedState_or_evidence_direct pos delivery hclock hacts relays unforgeable noCut slots
-      admitted fits prompt votes anchored anchorSlot anchorBoundary anchorTimeOk anchorRoom signed
+      admitted fits prompt votes anchored anchorSlot anchorBoundary anchorTimeOk signLoAnchor
+      signLoSince signRoom signed
       roots absent bounded
       parameters genesis pre heldEarly enough terminal with states | alternative
   swap
@@ -584,8 +594,8 @@ theorem honestHeadsExist_or_evidence_of_gloas_direct
   have history : 2 ≤ preset.EPOCHS_PER_HISTORICAL_VECTOR.toNat := by
     have := parameters.lookahead
     omega
-  intro w k l t acts restarts known clock restartsAt upAt _ inTime upToDate
-  obtain ⟨state, stateOk⟩ := states w k l t acts restarts known clock restartsAt upAt inTime
+  intro w k l t acts known clock condition upAt restartsAfter _ inTime upToDate
+  obtain ⟨state, stateOk⟩ := states w k l t acts known clock condition upAt restartsAfter inTime
     upToDate
   obtain ⟨held, within⟩ := registries w (k + 1) l t known clock inTime
   have unknown := absent w (k + 1) l t known clock inTime
@@ -601,7 +611,7 @@ open Framework.RealStsMulticastMultisetLog in
 
 Otherwise two honest stores collide by `last`, or direct-safety evidence holds.
 
-Each store is read right after a tick, restarted long enough before it and its slot-start ticks.
+Each store is read right after its own tick, where it meets the receiver condition since `since`.
 
 The claim holds from every start time. -/
 theorem honestHeadsExist_or_evidence_of_gated_direct
@@ -619,8 +629,9 @@ theorem honestHeadsExist_or_evidence_of_gated_direct
     (anchorBoundary : isStartSlotAtEpoch preset anchorBlock.slot = .ok true)
     {anchorTime : UInt64}
     (anchorTimeOk : computeTimeAtSlotMs config genesisTimeMs anchorBlock.slot = .ok anchorTime)
-    (anchorRoom : ΔW ≤ anchorTime.toNat)
-    (signed : JustifiedHonestlySigned x anchor.justifiedCheckpoint.epoch (anchorTime.toNat - ΔW) 0
+    {since signLo : ℕ} (signLoAnchor : signLo ≤ anchorTime.toNat) (signLoSince : signLo ≤ since)
+    (signRoom : ΔW ≤ signLo)
+    (signed : JustifiedHonestlySigned x anchor.justifiedCheckpoint.epoch (signLo - ΔW) since 0
       last)
     (roots : HeldBlockStateRootsNonzero x last) (absent : AnchorParentAbsent x last)
     {horizon : Epoch} (bounded : HonestStoreEpochsBounded x horizon last)
@@ -637,17 +648,17 @@ theorem honestHeadsExist_or_evidence_of_gated_direct
     (weights : .glamsterdam ≤ fork → config.HeadWeightsFit preset (2 * 10 ^ 17))
     (supply : .glamsterdam ≤ fork → CheckpointHeadWeightCeiling x (2 * 10 ^ 17) last)
     (fit : .glamsterdam ≤ fork → config.CommitteeWindowsFit preset) (first : ℕ) :
-    HonestHeadsExist x 0 ΔW first last ∨ HonestCollision x last ∨
+    HonestHeadsExist x 0 ΔW since first last ∨ HonestCollision x last ∨
       HistoricalDirectSafetyEvidence x pre last := by
   by_cases gloas : .glamsterdam ≤ fork
   · exact honestHeadsExist_or_evidence_of_gloas_direct pos delivery hclock hacts relays
       unforgeable noCut gloas admitted fits prompt votes anchored anchorSlot anchorBoundary
-      anchorTimeOk anchorRoom signed
+      anchorTimeOk signLoAnchor signLoSince signRoom signed
       roots absent bounded parameters genesis pre heldEarly enough terminal scoreFits (fit gloas)
       (weights gloas) (room gloas) (supply gloas) first
   · exact honestHeadsExist_or_evidence_direct pos delivery hclock hacts relays unforgeable noCut
       slots (Nat.lt_of_not_le gloas) admitted fits prompt votes anchored anchorSlot anchorBoundary
-      anchorTimeOk anchorRoom
+      anchorTimeOk signLoAnchor signLoSince signRoom
       signed roots absent bounded parameters genesis pre heldEarly enough terminal ceiling
       scoreFits seeds first
 

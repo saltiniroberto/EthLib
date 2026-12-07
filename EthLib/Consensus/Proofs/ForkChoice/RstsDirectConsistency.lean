@@ -43,9 +43,9 @@ The caller's store is read at the call's step, where it is known. -/
 private theorem targetVotes_of_reserved_direct
     {x : Framework.RealStsMulticastMultisetLog.Exec
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor)}
-    {u : ValidatorIndex} {n margin first last : ℕ} {head : Root}
+    {u : ValidatorIndex} {n margin since first last : ℕ} {head : Root}
     {l : Framework.RealStsMulticastMultisetLog.Local _ _ _} (known : (x.cfg n).nodes u = some l)
-    (reserved : ReservedTargetVotes x first last margin u n head)
+    (reserved : ReservedTargetVotes x since first last margin u n head)
     {pulled anc fin : BeaconState preset fork} {target : Checkpoint}
     (pulledOk : l.st.state.getPulledUpHeadState config head = .ok pulled)
     (targetOk : l.st.state.getCurrentTarget config head = .ok target)
@@ -53,7 +53,7 @@ private theorem targetVotes_of_reserved_direct
     (finRead : getCurrentEpoch anchorState < anc.finalizedCheckpoint.epoch →
       l.st.state.blockStates[anc.finalizedCheckpoint.root]? = some fin)
     (finAnchor : anc.finalizedCheckpoint.epoch ≤ getCurrentEpoch anchorState → fin = anchorState) :
-    HonestTargetVotes x first last (margin + pinReserve config pulled anc fin) u n head := by
+    HonestTargetVotes x since first last (margin + pinReserve config pulled anc fin) u n head := by
   intro l' t known' clock state support target' slot epochStart lastSlot participants stateOk
     supportOk targetOk' slotOk startOk lastOk participantsOk
   rw [known, Option.some.injEq] at known'
@@ -75,14 +75,14 @@ The caller's store is read at the call's step, where it is known. -/
 private theorem pinned_count_direct
     {x : Framework.RealStsMulticastMultisetLog.Exec
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor)}
-    {u : ValidatorIndex} {n margin first last : ℕ} {head : Root}
+    {u : ValidatorIndex} {n margin since first last : ℕ} {head : Root}
     {l : Framework.RealStsMulticastMultisetLog.Local _ _ _} (known : (x.cfg n).nodes u = some l)
     (reachable : Store.Reachable config anchorState anchorBlock l.st.state)
     (sound : Invariant anchorState) (anchorSlot : anchorBlock.slot = anchorState.slot)
     (params : DirectSafety.Parameters preset)
     (nonzero : HeldStateRootsNonzero l.st.state)
-    (reserved : ReservedTargetVotes x first last margin u n head) :
-    ∃ M, HonestTargetVotes x first last M u n head ∧
+    (reserved : ReservedTargetVotes x since first last margin u n head) :
+    ∃ M, HonestTargetVotes x since first last M u n head ∧
       ∀ {pulled anc fin : BeaconState preset fork} {target : Checkpoint},
         l.st.state.getPulledUpHeadState config head = .ok pulled →
         l.st.state.getCurrentTarget config head = .ok target →
@@ -172,13 +172,13 @@ private theorem comparable_of_duty_direct
     (anchored : getForkchoiceStore config anchorState anchorBlock = .ok anchor)
     (anchorSlot : anchorBlock.slot = anchorState.slot)
     (anchorBoundary : isStartSlotAtEpoch preset anchorBlock.slot = .ok true)
-    {ΔW time first T : ℕ}
+    {ΔW since time first T : ℕ}
     (roots : HeldBlockStateRootsNonzero x time)
     (agree : ∀ a b i j la lb ta tb, (x.cfg i).nodes a = some la → (x.cfg i).clock a = some ta →
       ta ≤ time → (x.cfg j).nodes b = some lb → (x.cfg j).clock b = some tb → tb ≤ time →
       ∀ (r : Root) (left right : BeaconBlock preset fork),
       la.st.state.blocks[r]? = some left → lb.st.state.blocks[r]? = some right → left = right)
-    {root : Root} (covers : HonestHeadsCover x 0 ΔW root first T) (high : T ≤ time)
+    {root : Root} (covers : HonestHeadsCover x 0 ΔW root since first T) (high : T ≤ time)
     {v w : ValidatorIndex} {k k' : ℕ} {lv lw : Framework.RealStsMulticastMultisetLog.Local _ _ _}
     (signerKnown : (x.cfg k').nodes v = some lv) {tv : ℕ}
     (signerClock : (x.cfg k').clock v = some tv) (receiverKnown : (x.cfg k).nodes w = some lw)
@@ -186,8 +186,8 @@ private theorem comparable_of_duty_direct
     {data : AttestationData}
     (duty : MaySign config checks sources anchorState anchorBlock assignment genesisTimeMs v
       tv lv.st.view lv.st.state data)
-    -- The signer's restarts are long enough before its signings with a reading in the window.
-    (signerRestarts : ∀ n (l : Framework.RealStsMulticastMultisetLog.Local _ _ _) t data,
+    -- The signer meets the receiver condition before its signings with a reading in the window.
+    (signerCondition : ∀ n (l : Framework.RealStsMulticastMultisetLog.Local _ _ _) t data,
       (x.cfg n).nodes v = some l → (x.cfg n).clock v = some t →
       MaySign config checks sources anchorState anchorBlock assignment genesisTimeMs v t
         l.st.view l.st.state data →
@@ -195,7 +195,8 @@ private theorem comparable_of_duty_direct
       ∀ m < n, x.lbl m = .tick v → (∀ j, m < j → j < n → x.lbl j ≠ .tick v) →
         ∀ lm : Framework.RealStsMulticastMultisetLog.Local _ _ _,
           (x.cfg (m + 1)).nodes v = some lm → (x.cfg (m + 1)).clock v = some t →
-          lm.st.state = l.st.state → lm.st.view ⊆ l.st.view → RestartsBefore x 0 ΔW m v)
+          lm.st.state = l.st.state → lm.st.view ⊆ l.st.view →
+          ReceiverCondition x 0 ΔW v since m t)
     (low : first ≤ tv) (lt : tv < T) (kBound : tw ≤ time)
     {rootBlock checkpointBlock : BeaconBlock preset fork}
     (known : lw.st.state.blocks[root]? = some rootBlock)
@@ -209,7 +210,7 @@ private theorem comparable_of_duty_direct
     receiverKnown).1
   obtain ⟨head, supports, targetRead⟩ := signerHead_of_duty_direct x anchored anchorSlot
     anchorBoundary roots covers signerKnown signerClock receiverKnown duty
-    (signerRestarts k' lv tv data signerKnown signerClock duty low lt) low lt k'Bound
+    (signerCondition k' lv tv data signerKnown signerClock duty low lt) low lt k'Bound
     checkpointKnown
   exact comparable_of_target_read anchorSlot reachedV reachedW
     (agree v w k' k lv lw tv tw signerKnown signerClock k'Bound receiverKnown receiverClock kBound)

@@ -286,13 +286,19 @@ private theorem justified_comparable_of_pin_direct
     (selected : SelectedCheckpointsAgree x horizon time)
     {anchorTime : UInt64}
     (anchorTimeOk : computeTimeAtSlotMs config genesisTimeMs anchorBlock.slot = .ok anchorTime)
-    (anchorRoom : ΔW ≤ anchorTime.toNat)
-    (signed : JustifiedHonestlySigned x anchorEpoch (anchorTime.toNat - ΔW) 0 time)
+    {since signLo : ℕ} (signLoAnchor : signLo ≤ anchorTime.toNat) (signLoSince : signLo ≤ since)
+    (signRoom : ΔW ≤ signLo)
+    (signed : JustifiedHonestlySigned x anchorEpoch (signLo - ΔW) since 0 time)
     {u : ValidatorIndex} {n : ℕ} (callTick : x.lbl n = .tick u)
     {lu : Framework.RealStsMulticastMultisetLog.Local _ _ _}
     (callerKnown : (x.cfg n).nodes u = some lu) {tu : ℕ}
     (callerClock : (x.cfg n).clock u = some tu)
     (callerRestarts : RestartsBefore x 0 ΔW n u)
+    -- The caller came online by `since`, and is up at each slot start after it, up to the call.
+    {oc tc : ℕ} (callerOnline : ComesOnlineAt x u oc tc) (callerStarted : tc ≤ since)
+    (callerUp : UpAtSlotStarts x u since tu)
+    -- It is restarted long enough before its ticks at those slot starts.
+    (callerRestartsAt : RestartsFromSlots x 0 ΔW u since tu)
     (upToDate : UpToDate config checks sources tu lu.st.view lu.st.state)
     (atSlot : ∃ slot begin, lu.st.state.getCurrentSlot config = .ok slot ∧
       computeTimeAtSlotMs config genesisTimeMs slot = .ok begin ∧ tu = begin.toNat)
@@ -300,21 +306,22 @@ private theorem justified_comparable_of_pin_direct
     {callerEpoch : Epoch}
     (headOk : lu.st.state.getHead config = .ok head)
     (callerEpochOk : lu.st.state.getCurrentStoreEpoch config = .ok callerEpoch)
-    (inputs : CallCheckpointInputs x 0 ΔW margin anchor.finalizedCheckpoint.root u n fcr head
+    (inputs : CallCheckpointInputs x 0 ΔW since margin anchor.finalizedCheckpoint.root u n fcr head
       base root time)
     (callLe : tu ≤ T) (high : T ≤ time)
-    (baseCovers : HonestHeadsCover x 0 ΔW base tu (time + 1))
-    (covers : HonestHeadsCover x 0 ΔW root tu T)
-    (holds : HonestHoldsFrom x 0 ΔW root tu time)
+    (baseCovers : HonestHeadsCover x 0 ΔW base since tu (time + 1))
+    (covers : HonestHeadsCover x 0 ΔW root since tu T)
+    (holds : HonestHoldsFrom x 0 ΔW root since tu time)
     {w : ValidatorIndex} {k : ℕ} (tick : x.lbl k = .tick w)
     (restarts : RestartsBefore x 0 ΔW k w)
     {lw : Framework.RealStsMulticastMultisetLog.Local _ _ _}
     (receiverKnown : (x.cfg (k + 1)).nodes w = some lw) {tw : ℕ}
     (receiverClock : (x.cfg (k + 1)).clock w = some tw)
-    (restartsSlots : RestartsFromSlots x 0 ΔW w tw)
-    -- The receiver is up at a step where its clock reads the call's time.
-    (receiverUp : ∃ i, (x.cfg i).clock w = some tu ∧ (x.cfg i).nodes w ≠ none ∧
-      w ∉ (x.cfg i).crashed) (atTime : tw = T)
+    -- The receiver is restarted long enough before its ticks at the slot starts after `since`.
+    (restartsSlots : RestartsFromSlots x 0 ΔW w since tw)
+    -- It came online by `since`, and is up at each slot start after it, up to its reading.
+    {ow tw₀ : ℕ} (receiverOnline : ComesOnlineAt x w ow tw₀) (receiverStarted : tw₀ ≤ since)
+    (receiverUp : UpAtSlotStarts x w since tw) (atTime : tw = T)
     (ready : UpToDate config checks sources tw lw.st.view lw.st.state) {hd : ForkChoiceNode}
     (hdOk : lw.st.state.getHead config = .ok hd)
     (early : lw.st.state.justifiedCheckpoint.epoch ≤ callerEpoch)
@@ -363,15 +370,17 @@ private theorem justified_comparable_of_pin_direct
     exact onChain
   -- The caller restarted long before its call tick, so long before its last tick before it.
   have callerBase := baseCovers tu le_rfl (by omega) u n lu tu head callerKnown callerClock rfl
-    (formL_of_restartsBefore_at_call x hclock hacts callTick callerKnown callerClock
-      callerRestarts) upToDate headOk
+    (fun m mn tickM none lm knownM clockM same sub =>
+      ⟨formL_of_restartsBefore_at_call x hclock hacts callTick callerKnown callerClock
+        callerRestarts m mn tickM none lm knownM clockM same sub, callerRestartsAt,
+        ⟨oc, tc, callerOnline, callerStarted⟩, callerUp⟩) upToDate headOk
   -- The receiver's last tick before its step is the tick right before it.
   have receiverLast : ∀ m < k + 1, x.lbl m = .tick w →
-      (∀ j, m < j → j < k + 1 → x.lbl j ≠ .tick w) → RestartsBefore x 0 ΔW m w := by
+      (∀ j, m < j → j < k + 1 → x.lbl j ≠ .tick w) → ReceiverCondition x 0 ΔW w since m tw := by
     intro m mLt _ between
     rcases Nat.lt_succ_iff_lt_or_eq.mp mLt with lt | rfl
     · exact absurd tick (between k lt (Nat.lt_succ_self k))
-    · exact restarts
+    · exact ⟨restarts, restartsSlots, ⟨ow, tw₀, receiverOnline, receiverStarted⟩, receiverUp⟩
   have receiverBase := baseCovers tw (by omega) (by omega) w (k + 1) lw tw hd receiverKnown
     receiverClock rfl (fun m mLt mTick between _ _ _ _ _ => receiverLast m mLt mTick between)
     ready hdOk
@@ -383,8 +392,9 @@ private theorem justified_comparable_of_pin_direct
   subst rsb
   obtain ⟨jb, jk⟩ := Store.held_of_isAncestor receiverJ
   -- The receiver holds the root, as it is read right after its tick with restarts long before.
-  obtain ⟨rootBlock, known⟩ := holds w k lw tw tick restarts receiverKnown receiverClock
-    restartsSlots receiverUp (by omega) kBound ready
+  obtain ⟨rootBlock, known⟩ := holds w k lw tw tick receiverKnown receiverClock
+    ⟨restarts, restartsSlots, ⟨ow, tw₀, receiverOnline, receiverStarted⟩, receiverUp⟩ (by omega)
+    kBound ready
   -- Compare the base with the root before comparing the receiver's justification with the base.
   rcases Store.comparable_of_ancestors sk rk callerBase rootAbove with below | above
   · have copied := copy_ancestor anchorSlot sr rr common rsk below
@@ -446,7 +456,7 @@ private theorem justified_comparable_of_pin_direct
     subst jb
     exact UInt64.not_le.mpr baseStrict (sr.anchorSlot_le (UInt64.le_of_eq anchorSlot) sk)
   -- An honest signer of the justified checkpoint places its block at its epoch boundary.
-  obtain ⟨v, signerMem, i, honest, iLe, m, sent, data, member, target, dataBefore⟩ :=
+  obtain ⟨v, signerMem, signerUp, i, honest, iLe, m, sent, data, member, target, dataBefore⟩ :=
     signed w k lw tw current tick receiverKnown receiverClock (Nat.zero_le _) kBound ready
       currentOk afterAnchor
   obtain ⟨k', k'Lt, lv, tv, signerKnown, signerClock, duty⟩ :=
@@ -499,7 +509,8 @@ private theorem justified_comparable_of_pin_direct
           ∀ m < n, x.lbl m = .tick v → (∀ j, m < j → j < n → x.lbl j ≠ .tick v) →
             ∀ lm : Framework.RealStsMulticastMultisetLog.Local _ _ _,
               (x.cfg (m + 1)).nodes v = some lm → (x.cfg (m + 1)).clock v = some t →
-              lm.st.state = l.st.state → lm.st.view ⊆ l.st.view → RestartsBefore x 0 ΔW m v)
+              lm.st.state = l.st.state → lm.st.view ⊆ l.st.view →
+              ReceiverCondition x 0 ΔW v since m t)
       (dataTarget : data.target = lw.st.state.justifiedCheckpoint)
       (after : slot ≤ data.slot) (before : data.slot < current) :
       lw.st.state.isAncestor
@@ -532,12 +543,13 @@ private theorem justified_comparable_of_pin_direct
     omega
   -- At the epoch's first slot, the justification's own signer votes from the call on.
   --
-  -- It is in the moved honest set, so it restarted long before its signings after the call.
+  -- It is in the moved honest set, so it meets the condition at its signings after the call.
   by_cases callBefore : slot ≤ boundary
   · exact viaDuty signerKnown signerClock duty
       (fun n l t data known clock may low lt =>
-        signerRestarts_of_upHonest x hclock hacts anchorRoom signerMem n l t data known clock may
-          (anchorLeCall.trans low) (Nat.lt_of_lt_of_le lt high)) target
+        signerCondition_of_upHonest x hclock hacts signRoom signLoSince signerMem signerUp n l t
+          data known clock may (signLoAnchor.trans (anchorLeCall.trans low))
+          (Nat.lt_of_lt_of_le lt high)) target
       (UInt64.le_trans callBefore (boundary_le_of_duty duty boundaryOk)) dataBefore
   have offStart : isStartSlotAtEpoch preset slot = .ok false := by
     unfold isStartSlotAtEpoch computeSlotsSinceEpochStart
@@ -558,7 +570,8 @@ private theorem justified_comparable_of_pin_direct
   have ordered : begin.toNat ≤ time := by omega
   -- The count carries the pin reserve of the call's pulled-up, target and finalized states.
   have nonzero := roots u n lu tu callerKnown callerClock nBound
-  obtain ⟨roomB, reservedB⟩ := targetVotes slot boundary begin slotOk offStart startSlotOk beginOk
+  obtain ⟨roomB, sinceB, reservedB⟩ := targetVotes slot boundary begin slotOk offStart startSlotOk
+    beginOk
   obtain ⟨M, count, countMargin⟩ := pinned_count_direct callerKnown sr sound anchorSlot params
     nonzero reservedB
   -- Off the first slot, a counted quorum pins the justification to the target, or an unseen voter.
@@ -574,7 +587,7 @@ private theorem justified_comparable_of_pin_direct
       (participantsOk : lu.st.state.getCommitteesBetweenSlots head.root first last =
         .ok participants)
       (read : lu.st.state.getCheckpointBlock head.root target'.epoch = .ok target'.root)
-      (members : ∀ v ∈ voters, v ∈ UpHonest x (begin.toNat - ΔW) time ∧
+      (members : ∀ v ∈ voters, v ∈ UpHonest x (since - ΔW) time ∧ UpAtSlotStarts x v since time ∧
         v ∈ (getActiveValidatorIndices state (getCurrentEpoch state)).toFinset ∧
         (SignsTarget x v target' (x.stamp n) ∨ v ∉ participants))
       {support : Gwei} (check : total.toNat < 3 * support.toNat)
@@ -587,23 +600,24 @@ private theorem justified_comparable_of_pin_direct
     rcases eq_target_or_later_duty_of_pin_direct x unforgeable hclock hacts anchored anchorSlot
         sound params windows callTick callerKnown callerClock nBound nonzero headOk slotOk firstOk
         lastOk participantsOk tick receiverKnown receiverClock kBound
-        (cpEpoch.trans slotEpoch.symm) targetOk ((Nat.sub_le _ _).trans ordered)
+        (cpEpoch.trans slotEpoch.symm) targetOk (by omega)
         (fun v hv => (members v hv).1)
         (by omega)
         (fun _ _ ancOk finRead finAnchor => countMargin stateOk targetOk ancOk finRead finAnchor)
         (fun _ _ ancOk finRead finAnchor quorum => pin stateOk totalOk targetOk ancOk finRead
           finAnchor (cpEpoch ▸ afterAnchor) targetEpoch boundaryEpochOk beginOk ordered
-          (fun v hv => ⟨UpHonest.mono (members v hv).1 (Nat.sub_le _ _) le_rfl, (members v hv).2⟩)
+          (fun v hv => ⟨UpHonest.mono (members v hv).1 (by omega) le_rfl, (members v hv).2.2⟩)
           quorum currentOk cpEpoch) with
       eq | ⟨v, voter, k', data, lv, tv, signerKnown, signerClock, duty, dataTarget, after,
         dataBefore⟩
     · rw [← eq] at read
       exact comparable_of_target_read anchorSlot sr rr common known jk onChain read
-    · -- The voter is in the call's moved count, so it restarted long before its votes after it.
+    · -- The voter is in the call's moved count, so it meets the condition at its votes after it.
       exact viaDuty signerKnown signerClock duty
         (fun n l t data known clock may low lt =>
-          signerRestarts_of_upHonest x hclock hacts (by omega) (members v voter).1 n l t data
-            known clock may (by omega) (Nat.lt_of_lt_of_le lt high))
+          signerCondition_of_upHonest x hclock hacts (by omega) le_rfl (members v voter).1
+            (members v voter).2.1 n l t data known clock may (by omega)
+            (Nat.lt_of_lt_of_le lt high))
         dataTarget after dataBefore
   have baseNe : baseEpoch ≠ epoch := by
     rw [← epochEq]
@@ -684,13 +698,19 @@ theorem justified_comparable_of_checked_direct
     (pins : JustifiedPinned x anchorEpoch margin 0 time)
     {anchorTime : UInt64}
     (anchorTimeOk : computeTimeAtSlotMs config genesisTimeMs anchorBlock.slot = .ok anchorTime)
-    (anchorRoom : ΔW ≤ anchorTime.toNat)
-    (signed : JustifiedHonestlySigned x anchorEpoch (anchorTime.toNat - ΔW) 0 time)
+    {since signLo : ℕ} (signLoAnchor : signLo ≤ anchorTime.toNat) (signLoSince : signLo ≤ since)
+    (signRoom : ΔW ≤ signLo)
+    (signed : JustifiedHonestlySigned x anchorEpoch (signLo - ΔW) since 0 time)
     {u : ValidatorIndex} {n : ℕ} (callTick : x.lbl n = .tick u)
     {lu : Framework.RealStsMulticastMultisetLog.Local _ _ _}
     (callerKnown : (x.cfg n).nodes u = some lu) {tu : ℕ}
     (callerClock : (x.cfg n).clock u = some tu)
     (callerRestarts : RestartsBefore x 0 ΔW n u)
+    -- The caller came online by `since`, and is up at each slot start after it, up to the call.
+    {oc tc : ℕ} (callerOnline : ComesOnlineAt x u oc tc) (callerStarted : tc ≤ since)
+    (callerUp : UpAtSlotStarts x u since tu)
+    -- It is restarted long enough before its ticks at those slot starts.
+    (callerRestartsAt : RestartsFromSlots x 0 ΔW u since tu)
     (upToDate : UpToDate config checks sources tu lu.st.view lu.st.state)
     (atSlot : ∃ slot begin, lu.st.state.getCurrentSlot config = .ok slot ∧
       computeTimeAtSlotMs config genesisTimeMs slot = .ok begin ∧ tu = begin.toNat)
@@ -698,21 +718,22 @@ theorem justified_comparable_of_checked_direct
     {callerEpoch : Epoch}
     (headOk : lu.st.state.getHead config = .ok head)
     (callerEpochOk : lu.st.state.getCurrentStoreEpoch config = .ok callerEpoch)
-    (inputs : CallCheckpointInputs x 0 ΔW margin anchor.finalizedCheckpoint.root u n fcr head
+    (inputs : CallCheckpointInputs x 0 ΔW since margin anchor.finalizedCheckpoint.root u n fcr head
       base root time)
     (callLe : tu ≤ T) (high : T ≤ time)
-    (baseCovers : HonestHeadsCover x 0 ΔW base tu (time + 1))
-    (covers : HonestHeadsCover x 0 ΔW root tu T)
-    (holds : HonestHoldsFrom x 0 ΔW root tu time)
+    (baseCovers : HonestHeadsCover x 0 ΔW base since tu (time + 1))
+    (covers : HonestHeadsCover x 0 ΔW root since tu T)
+    (holds : HonestHoldsFrom x 0 ΔW root since tu time)
     {w : ValidatorIndex} {k : ℕ} (tick : x.lbl k = .tick w)
     (restarts : RestartsBefore x 0 ΔW k w)
     {lw : Framework.RealStsMulticastMultisetLog.Local _ _ _}
     (receiverKnown : (x.cfg (k + 1)).nodes w = some lw) {tw : ℕ}
     (receiverClock : (x.cfg (k + 1)).clock w = some tw)
-    (restartsSlots : RestartsFromSlots x 0 ΔW w tw)
-    -- The receiver is up at a step where its clock reads the call's time.
-    (receiverUp : ∃ i, (x.cfg i).clock w = some tu ∧ (x.cfg i).nodes w ≠ none ∧
-      w ∉ (x.cfg i).crashed) (atTime : tw = T)
+    -- The receiver is restarted long enough before its ticks at the slot starts after `since`.
+    (restartsSlots : RestartsFromSlots x 0 ΔW w since tw)
+    -- It came online by `since`, and is up at each slot start after it, up to its reading.
+    {ow tw₀ : ℕ} (receiverOnline : ComesOnlineAt x w ow tw₀) (receiverStarted : tw₀ ≤ since)
+    (receiverUp : UpAtSlotStarts x w since tw) (atTime : tw = T)
     (ready : UpToDate config checks sources tw lw.st.view lw.st.state) {hd : ForkChoiceNode}
     (hdOk : lw.st.state.getHead config = .ok hd)
     (early : lw.st.state.justifiedCheckpoint.epoch ≤ callerEpoch) :
@@ -730,10 +751,11 @@ theorem justified_comparable_of_checked_direct
   · exact .inr (.inr evidence)
   exact .inl (justified_comparable_of_pin_direct x unforgeable hclock hacts anchored sound
     anchorSlot anchorBoundary slots fits windows params incrementPositive anchorOk bounded roots
-    agree selected anchorTimeOk anchorRoom signed callTick callerKnown callerClock callerRestarts
+    agree selected anchorTimeOk signLoAnchor signLoSince signRoom signed callTick callerKnown
+    callerClock callerRestarts callerOnline callerStarted callerUp callerRestartsAt
     upToDate atSlot headOk callerEpochOk
     inputs callLe high baseCovers covers holds tick restarts receiverKnown receiverClock
-    restartsSlots receiverUp atTime ready hdOk early
+    restartsSlots receiverOnline receiverStarted receiverUp atTime ready hdOk early
     (fun stateOk totalOk targetOk ancOk finRead finAnchor after targetEpoch startOk beginOk
         ordered members quorum currentOk cpEpoch =>
       (target_eq_or_unseen_signer_direct x unforgeable noCut hclock hacts slots pins callTick
@@ -784,9 +806,11 @@ theorem justified_eq_currentTarget_of_noConflictingCheckpoint_direct
     (check : lu.st.state.willNoConflictingCheckpointBeJustified config head.root = .ok true)
     (targetOk : lu.st.state.getCurrentTarget config head.root = .ok target)
     -- The call's count is reserved, up and honest from the first slot of the target's epoch.
+    {since : ℕ}
     (reserved : ∀ epochStart begin, computeStartSlotAtEpoch preset target.epoch = .ok epochStart →
       computeTimeAtSlotMs config genesisTimeMs epochStart = .ok begin →
-      ΔW ≤ begin.toNat ∧ ReservedTargetVotes x (begin.toNat - ΔW) time margin u n head.root)
+      ΔW ≤ since ∧ since ≤ begin.toNat ∧
+        ReservedTargetVotes x since (since - ΔW) time margin u n head.root)
     -- The target is after the anchor's justified epoch.
     (afterAnchor : anchor.justifiedCheckpoint.epoch < target.epoch)
     -- The call is at the start of its slot.
@@ -802,7 +826,7 @@ theorem justified_eq_currentTarget_of_noConflictingCheckpoint_direct
     (nextOk : addChecked target.epoch 1 = .ok nextEpoch)
     (firstOk : computeStartSlotAtEpoch preset nextEpoch = .ok first)
     (beginOk : computeTimeAtSlotMs config genesisTimeMs first = .ok begin)
-    (covers : HonestHeadsCover x 0 ΔW origin tu (begin.toNat + 1))
+    (covers : HonestHeadsCover x 0 ΔW origin since tu (begin.toNat + 1))
     -- The caller's and the receiver's clocks read at most the limit there.
     (callBound : tu ≤ time)
     -- The receiver is read right after a tick of its own.
@@ -852,7 +876,7 @@ theorem justified_eq_currentTarget_of_noConflictingCheckpoint_direct
       .ok (callSlot / preset.SLOTS_PER_EPOCH * preset.SLOTS_PER_EPOCH) := by
     rw [slotEpoch]
     exact windowStartOk
-  obtain ⟨roomW, reservedW⟩ := reserved _ _ targetStartOk windowBeginOk
+  obtain ⟨roomW, sinceW, reservedW⟩ := reserved _ _ targetStartOk windowBeginOk
   obtain ⟨M, count, countMargin⟩ := pinned_count_direct callerKnown sr sound anchorSlot params
     nonzero reservedW
   rcases quorum_of_no_conflicting_checkpoint_direct count callerKnown callerClock check with
@@ -873,13 +897,13 @@ theorem justified_eq_currentTarget_of_noConflictingCheckpoint_direct
   rcases eq_target_or_later_duty_of_pin_direct x unforgeable hclock hacts anchored anchorSlot sound
       params windows callTick callerKnown callerClock callBound nonzero headOk callOk epochStartOk
       lastOk participantsOk tick receiverKnown receiverClock byTime (sameEpoch.trans slotEpoch)
-      targetOk ((Nat.sub_le _ _).trans ordered) (fun v hv => (members v hv).1) quorum
+      targetOk (by omega) (fun v hv => (members v hv).1) quorum
       (fun _ _ ancOk finRead finAnchor => countMargin stateOk targetOk ancOk finRead finAnchor)
       (fun _ _ ancOk finRead finAnchor quorum =>
         (target_eq_or_unseen_signer_direct x unforgeable noCut hclock hacts slots pins callTick
           callerKnown callerClock callBound ⟨head, headOk, rfl⟩ stateOk totalOk epochOk targetOk
           ancOk finRead finAnchor afterAnchor rfl targetStartOk windowBeginOk ordered
-          (fun v hv => ⟨UpHonest.mono (members v hv).1 (Nat.sub_le _ _) le_rfl, (members v hv).2⟩)
+          (fun v hv => ⟨UpHonest.mono (members v hv).1 (by omega) le_rfl, (members v hv).2.2⟩)
           quorum tick receiverKnown receiverClock (Nat.zero_le _) byTime ready currentOk
           sameEpoch).resolve_right (not_honestCollision_of_agree_direct agree)) with
     eq | ⟨v, voter, j, data, lv, tv, signerKnown, signerClock, duty, dataTarget, after, before⟩
@@ -921,12 +945,13 @@ theorem justified_eq_currentTarget_of_noConflictingCheckpoint_direct
   have checkpointKnown : lw.st.state.blocks[data.target.root]? = some justifiedBlock := by
     rw [dataTarget]
     exact justifiedKnown
-  -- The voter is in the call's moved count, so it restarted long before its votes after the call.
-  have signerRestarts := signerRestarts_of_upHonest x hclock hacts roomW (members v voter).1 j lv
-    tv data signerKnown signerClock duty (by omega) (by omega)
+  -- The voter is in the call's moved count, so it meets the condition at its votes after the call.
+  have signerCondition := signerCondition_of_upHonest x hclock hacts roomW le_rfl
+    (members v voter).1 (members v voter).2.1 j lv tv data signerKnown signerClock duty (by omega)
+    (by omega)
   -- The signer reads the duty's target on a head above the origin.
   obtain ⟨signerHead, supports, signerRead⟩ := signerHead_of_duty_direct x anchored anchorSlot
-    anchorBoundary roots covers signerKnown signerClock receiverKnown duty signerRestarts
+    anchorBoundary roots covers signerKnown signerClock receiverKnown duty signerCondition
     (by omega) (by omega) jBound checkpointKnown
   -- The caller's target read carries to that head at the target epoch.
   have sv := (reachable_direct x (fun _ => Store.Reachable.anchor anchored) j v lv signerKnown).1
@@ -1213,9 +1238,11 @@ theorem justified_eq_currentTarget_of_noConflictingCheckpoint_of_setting_direct
     (headOk : lu.st.state.getHead config = .ok head)
     (check : lu.st.state.willNoConflictingCheckpointBeJustified config head.root = .ok true)
     (targetOk : lu.st.state.getCurrentTarget config head.root = .ok target)
+    {since : ℕ}
     (reserved : ∀ epochStart begin, computeStartSlotAtEpoch preset target.epoch = .ok epochStart →
       computeTimeAtSlotMs config genesisTimeMs epochStart = .ok begin →
-      ΔW ≤ begin.toNat ∧ ReservedTargetVotes x (begin.toNat - ΔW) time margin u n head.root)
+      ΔW ≤ since ∧ since ≤ begin.toNat ∧
+        ReservedTargetVotes x since (since - ΔW) time margin u n head.root)
     (afterAnchor : anchor.justifiedCheckpoint.epoch < target.epoch)
     {callSlot : Slot} {callBegin : UInt64}
     (callOk : lu.st.state.getCurrentSlot config = .ok callSlot)
@@ -1227,7 +1254,7 @@ theorem justified_eq_currentTarget_of_noConflictingCheckpoint_of_setting_direct
     (nextOk : addChecked target.epoch 1 = .ok nextEpoch)
     (firstOk : computeStartSlotAtEpoch preset nextEpoch = .ok first)
     (beginOk : computeTimeAtSlotMs config genesisTimeMs first = .ok begin)
-    (covers : HonestHeadsCover x 0 ΔW origin tu (begin.toNat + 1))
+    (covers : HonestHeadsCover x 0 ΔW origin since tu (begin.toNat + 1))
     (callBound : tu ≤ time)
     (tick : x.lbl k = .tick w) {lw : Framework.RealStsMulticastMultisetLog.Local _ _ _}
     (receiverKnown : (x.cfg (k + 1)).nodes w = some lw) {tw : ℕ}

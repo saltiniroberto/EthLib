@@ -541,9 +541,9 @@ theorem anchorState_hash_nonzero_direct
 theorem honestHeadsCover_mono_direct
     {x : Framework.RealStsMulticastMultisetLog.Exec
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor)}
-    {GST ΔW : ℕ} {root : Root} {first first' last last' : ℕ}
-    (cover : HonestHeadsCover x GST ΔW root first last) (lower : first ≤ first')
-    (upper : last' ≤ last) : HonestHeadsCover x GST ΔW root first' last' :=
+    {GST ΔW : ℕ} {root : Root} {since first first' last last' : ℕ}
+    (cover : HonestHeadsCover x GST ΔW root since first last) (lower : first ≤ first')
+    (upper : last' ≤ last) : HonestHeadsCover x GST ΔW root since first' last' :=
   fun earlier low high => cover earlier (lower.trans low) (Nat.lt_of_lt_of_le high upper)
 
 /-- Honest justified checkpoints agree at each epoch up to the horizon, or evidence holds. -/
