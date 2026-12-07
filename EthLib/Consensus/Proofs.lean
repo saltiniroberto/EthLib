@@ -171,6 +171,7 @@ public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectDutyRecord
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectDutySupport
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectDutyVotes
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectHistorical
+public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectHistoricalAnchor
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectHistoricalReads
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectHonestHeads
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectLateRoots

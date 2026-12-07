@@ -90,6 +90,8 @@ refinement = [
   "EthLib.Consensus.Proofs.ForkChoice.RstsDirectDutySupport",
   "EthLib.Consensus.Proofs.ForkChoice.RstsDirectViability",
   "EthLib.Consensus.Proofs.ForkChoice.RstsDirectSourceSurplus",
+  # The head ancestry and the source surplus of a later receiver after a margin, on rsts runs.
+  "EthLib.Consensus.Proofs.ForkChoice.RstsDirectHistoricalAnchor",
   # The justification and finality of the state transition against Casper FFG and the stake.
   "EthLib.Consensus.Proofs.Transition.FfgFinality",
   "EthLib.Consensus.Proofs.Transition.FfgFinalityChain",
