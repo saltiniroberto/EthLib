@@ -7,7 +7,10 @@ public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectBlockDelivery
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectSigners
 public import EthLib.Consensus.Proofs.ForkChoice.FastConfirmation.ConfirmedCallStep
 public import EthLib.Consensus.Proofs.ForkChoice.FastConfirmation.RootHeld
+public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectClock
+public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectObserved
 import all EthLib.Consensus.Proofs.ForkChoice.RstsDirectCallRuns
+import all EthLib.Consensus.Proofs.ForkChoice.RstsDirectObserved
 import all EthLib.Consensus.Proofs.ForkChoice.RstsDirectConfirmed
 import all EthLib.Consensus.Proofs.ForkChoice.FastConfirmation.ConfirmedCalls
 import all EthLib.Consensus.Proofs.ForkChoice.FastConfirmation.ConfirmedCallStep
@@ -100,6 +103,82 @@ private theorem finalized_old_direct
   exact (ctx.forward_direct n known).finalized_epoch_add_two_le ctx.anchored ctx.sound
     (UInt64.le_of_eq ctx.anchorSlot) ctx.slots ctx.positive ctx.window
     (anchorState_hash_nonzero_direct ctx.anchored ctx.roots known clock nBound) other epochOk
+
+/-- The caller's finalized root keeps the call invariant at a call of the list.
+
+The anchor's finalized root keeps it by the anchor's facts, and any other finalized root is old.
+
+Honest stores agree on blocks and read honest finality across stores, to the limit.
+
+The call is a tick of the caller, and its time is its own clock's reading there. -/
+private theorem finalized_invariant_direct
+    (ctx : StepCtx x pre Δ ΔW ΔR limit horizon anchorEpoch u events firstSlot)
+    (blocks : ∀ a b i j la lb ta tb, (x.cfg i).nodes a = some la →
+      (x.cfg i).clock a = some ta → ta ≤ limit → (x.cfg j).nodes b = some lb →
+      (x.cfg j).clock b = some tb → tb ≤ limit →
+      ∀ (r : Root) (left right : BeaconBlock preset fork),
+      la.st.state.blocks[r]? = some left → lb.st.state.blocks[r]? = some right → left = right)
+    (finality : ∀ a b i j la lb ta tb, (x.cfg i).nodes a = some la →
+      (x.cfg i).clock a = some ta → ta ≤ limit → (x.cfg j).nodes b = some lb →
+      (x.cfg j).clock b = some tb → tb ≤ limit →
+      ∀ second : Checkpoint, (second = lb.st.state.justifiedCheckpoint ∨
+        second = lb.st.state.unrealizedJustifiedCheckpoint) →
+      la.st.state.finalizedCheckpoint.epoch ≤ second.epoch →
+      lb.st.state.getCheckpointBlock second.root la.st.state.finalizedCheckpoint.epoch =
+        .ok la.st.state.finalizedCheckpoint.root)
+    (anchorFacts : ∀ n ∈ events, ∀ ln tn, (x.cfg n).nodes u = some ln →
+      (x.cfg n).clock u = some tn → tn ≤ limit →
+      CallInvariant x 0 ΔW 0 limit anchor.finalizedCheckpoint.root u n
+        anchor.finalizedCheckpoint.root ∧
+      HonestHeadsCover x 0 ΔW anchor.finalizedCheckpoint.root tn (limit + 1))
+    {n : ℕ} (member : n ∈ events) (callTick : x.lbl n = .tick u)
+    {ln : Framework.RealStsMulticastMultisetLog.Local _ _ _}
+    (callerKnown : (x.cfg n).nodes u = some ln) {tn : ℕ}
+    (callerClock : (x.cfg n).clock u = some tn) (callBound : tn ≤ limit) :
+    CallInvariant x 0 ΔW 0 limit anchor.finalizedCheckpoint.root u n
+      ln.st.state.finalizedCheckpoint.root := by
+  by_cases same : ln.st.state.finalizedCheckpoint = anchor.finalizedCheckpoint
+  · rw [same]
+    exact (anchorFacts n member ln tn callerKnown callerClock callBound).1
+  have old := finalized_old_direct ctx callerKnown callerClock callBound same
+  intro l known'
+  obtain rfl : ln = l := Option.some.inj (callerKnown.symm.trans known')
+  refine ⟨?_, ?_, ?_⟩
+  · intro slot next following slotOk nextOk followingOk earlier afterNext beforeEnd a i lw t hd
+      receiverKnown receiverClock timeEq restarts upToDate headOk
+    -- The call is at its slot start, a delay before the next slot's start.
+    obtain ⟨index, indexOk⟩ := List.mem_iff_getElem?.mp member
+    obtain ⟨slot', begin, slotOk', -, beginOk, atSlot⟩ :=
+      ctx.atSlots index n ln indexOk callerKnown
+    obtain rfl : slot' = slot := Except.ok.inj (slotOk'.symm.trans slotOk)
+    obtain rfl : tn = begin.toNat := Option.some.inj (callerClock.symm.trans atSlot)
+    obtain ⟨due, dueOk⟩ := ctx.fits.1
+    have fit := ctx.fits.2 slot' next begin due following nextOk beginOk dueOk followingOk
+    -- The receiver's last tick left its store, and was long enough after its restarts.
+    have afterStart := anchor_time_lt_call_direct ctx.toCallsCtx indexOk callerKnown callerClock
+    obtain ⟨m, mi, tick, lastTick, lm, knownM, clockM, sameState, sub, ready⟩ :=
+      upToDate_at_last_tick_direct x receiverKnown receiverClock
+        (show anchor.timeMs.toNat < t by omega) upToDate
+    have restartsM := restarts m mi tick lastTick lm knownM clockM sameState sub
+    -- The finalized fallback covers the receiver's head, read at that tick.
+    have below := finalized_ancestor_of_heads_direct ctx.pos ctx.delivery ctx.hclock ctx.hacts
+      ctx.relays ctx.slots ctx.positive ctx.window ctx.admitted ctx.fits ctx.anchored ctx.sound
+      ctx.anchorSlot ctx.roots blocks
+      (fun a b i j la lb ta tb ka ca ta' kb cb tb' =>
+        finality a b i j la lb ta tb ka ca ta' kb cb tb' _ (.inl rfl))
+      beginOk callTick callerKnown callerClock nextOk followingOk tick restartsM knownM clockM
+      (by omega) (by omega) ready (by rw [sameState]; exact headOk)
+    rwa [sameState] at below
+  · intro epoch rootEpoch epochOk rootOk recent
+    obtain ⟨other, otherOk, low, lagged⟩ := old epoch epochOk
+    rw [rootOk, Except.ok.injEq] at otherOk
+    subst otherOk
+    omega
+  · intro epoch epochOk rootOk
+    obtain ⟨other, otherOk, low, lagged⟩ := old epoch epochOk
+    rw [rootOk, Except.ok.injEq] at otherOk
+    subst otherOk
+    omega
 
 /-- A balance source no later than a held parent's epoch has its registry within the limit.
 

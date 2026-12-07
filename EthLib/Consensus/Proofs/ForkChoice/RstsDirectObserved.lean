@@ -5,7 +5,13 @@ public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectHistoricalReads
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectHistorical
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectViews
 public import EthLib.Consensus.Proofs.ForkChoice.FastConfirmation.ConfirmedRoot
+public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectClock
+public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectPins
+public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectWindows
 import all EthLib.Consensus.Proofs.ForkChoice.RstsDirectHistoricalReads
+import all EthLib.Consensus.Proofs.ForkChoice.RstsDirectConfirmed
+import all EthLib.Consensus.Proofs.ForkChoice.RstsDirectMiddle
+import all EthLib.Consensus.Proofs.ForkChoice.FastConfirmation.ConfirmedCallStep
 
 /-!
 # Proofs: a call's observed and finalized checkpoints at later honest receivers, on rsts runs
@@ -579,5 +585,385 @@ private theorem observedStart_direct {Δ ΔW ΔR : ℕ} {horizon : Epoch}
     knownN callerClock callBound _ (.inl rfl)
     (by rw [realized, ← observedEq]; exact UInt64.le_of_lt below)
   rwa [realized, ← observedEq] at crossRead
+
+/-! ## The observed root on later honest heads -/
+
+open Framework.RealStsMulticastMultisetLog in
+/-- The anchor's time is before the caller's clock at each call of the list.
+
+The caller's store keeps the anchor's genesis time, and its current slot is after the anchor's. -/
+private theorem anchor_time_lt_call_direct (ctx : CallsCtx x u events firstSlot limit) {i n : ℕ}
+    (found : events[i]? = some n) {l : Local _ _ _} (known : (x.cfg n).nodes u = some l) {t : ℕ}
+    (clock : (x.cfg n).clock u = some t) : anchor.timeMs.toNat < t := by
+  obtain ⟨slot, -, slotOk, index, -, -⟩ := ctx.atSlots i n l found known
+  obtain ⟨t', clock', genesisEq, -, timeLe⟩ := clock_bounds_direct x u n known
+  obtain rfl : t' = t := Option.some.inj (clock'.symm.trans clock)
+  have genesisEq' : l.st.state.genesisTimeMs = anchor.genesisTimeMs := genesisEq
+  have timeLe' : l.st.state.timeMs.toNat ≤ max anchor.timeMs.toNat t' := timeLe
+  -- The anchor's slot is in an epoch before the first call's, so before the call's slot.
+  have before : anchorState.slot < slot := by
+    have epochLt := UInt64.lt_iff_toNat_lt.mp ctx.anchorEpochBefore
+    simp only [getCurrentEpoch, computeEpochAtSlot, UInt64.toNat_div] at epochLt
+    have slotLt := Nat.lt_of_div_lt_div epochLt
+    exact UInt64.lt_iff_toNat_lt.mpr (by omega)
+  -- The next slot after the anchor's starts by the store's time, a slot after the anchor's time.
+  obtain ⟨nextOk, following, followingOk, followingLe⟩ :=
+    Store.nextSlotStart_le_clock genesisEq' slotOk before
+  have nextNat := (addChecked_ok_iff.mp nextOk).2
+  simp only [UInt64.toNat_one] at nextNat
+  obtain ⟨-, anchorTimeOk⟩ := getForkchoiceStore_timeMs ctx.anchored
+  obtain ⟨start, startOk, startNat, -⟩ := exists_timeAtSlotMs_of_le (UInt64.le_refl _) anchorTimeOk
+  obtain rfl : start = anchor.timeMs := Except.ok.inj (startOk.symm.trans anchorTimeOk)
+  obtain ⟨next, nextTimeOk, nextTimeNat, -⟩ :=
+    exists_timeAtSlotMs_of_le (UInt64.le_refl _) followingOk
+  obtain rfl : next = following := Except.ok.inj (nextTimeOk.symm.trans followingOk)
+  have duration := UInt64.lt_iff_toNat_lt.mp ctx.slots
+  simp only [UInt64.toNat_zero] at duration
+  rw [nextNat, Nat.succ_mul] at nextTimeNat
+  rcases le_max_iff.mp (followingLe.trans timeLe') with early | late
+  · omega
+  · omega
+
+open Framework.RealStsMulticastMultisetLog in
+/-- At a call that replaces its base, the observed root covers honest heads, barring evidence.
+
+The checkpoint agreement and the finality reads are given, or their evidence holds.
+
+The justified checkpoints after the anchor's have signers up and honest from `ΔW` before its time.
+
+Each call is a tick of the caller, and no envelope forges an honest vote. -/
+private theorem observedRestart_core_direct {Δ ΔW ΔR : ℕ} {horizon : Epoch}
+    {g : ForkedBeaconState preset} (pre : Run config checks g ⟨fork, anchorState⟩)
+    (ctx : CallsCtx x u events firstSlot limit) (pos : 0 < Δ) (delivery : Delivery x 0 Δ ΔW)
+    (hclock : ClockAtTime x.toObservedRun) (hacts : ActsWithinSkew 0 x.toObservedRun)
+    (relays : RelaysWithin IsBlockOrEnvelope ΔR x) (unforgeable : UnforgeableOnRun x)
+    (admitted : BlocksAdmitted x 0 (ΔR + Δ) limit)
+    (fits : DelayFits fork config genesisTimeMs (ΔR + Δ))
+    (bounded : HonestStoreEpochsBounded x horizon limit) {anchorTime : UInt64}
+    (anchorTimeOk : computeTimeAtSlotMs config genesisTimeMs anchorBlock.slot = .ok anchorTime)
+    (anchorRoom : ΔW ≤ anchorTime.toNat)
+    (signedAll : JustifiedHonestlySigned x anchor.justifiedCheckpoint.epoch
+      (anchorTime.toNat - ΔW) 0 limit)
+    (agreement : SelectedCheckpointsAgree x horizon limit ∨
+      CrossStoreJustifiedEvidence x pre limit)
+    (finality : (∀ a b i j la lb ta tb, (x.cfg i).nodes a = some la →
+      (x.cfg i).clock a = some ta → ta ≤ limit → (x.cfg j).nodes b = some lb →
+      (x.cfg j).clock b = some tb → tb ≤ limit →
+      ∀ second : Checkpoint, (second = lb.st.state.justifiedCheckpoint ∨
+        second = lb.st.state.unrealizedJustifiedCheckpoint) →
+      la.st.state.finalizedCheckpoint.epoch ≤ second.epoch →
+      lb.st.state.getCheckpointBlock second.root la.st.state.finalizedCheckpoint.epoch =
+        .ok la.st.state.finalizedCheckpoint.root) ∨
+      CrossStoreDirectSafetyEvidence x pre limit)
+    -- Each call of the list is a tick of the caller.
+    (callTicks : ∀ (j : ℕ) m, events[j]? = some m → x.lbl m = .tick u)
+    {i n : ℕ} {fcr after : FastConfirmationStore}
+    (calls : CallAt x u optimistic events (getFastConfirmationStore anchor) i n fcr after)
+    {ln : Local _ _ _} (callerKnown : (x.cfg n).nodes u = some ln) {tn : ℕ}
+    (callerClock : (x.cfg n).clock u = some tn) (callBound : tn ≤ limit)
+    {head base : Root} {slot : Slot}
+    (slotOk : ln.st.state.getCurrentSlot config = .ok slot)
+    (replaces : ln.st.state.ReplacesBase config after head base slot) :
+    HonestHeadsCover x 0 ΔW after.currentEpochObservedJustifiedCheckpoint.root tn (limit + 1) ∨
+    HonestCollision x limit ∨ CrossStoreDirectSafetyEvidence x pre limit ∨
+    CrossStoreJustifiedEvidence x pre limit := by
+  classical
+  cases i with
+  | zero =>
+    -- The first call observes the anchor's finalized checkpoint.
+    left
+    rw [(call_zero_direct ctx.long calls).2]
+    exact honestHeadsCover_mono_direct
+      (anchor_cover_direct ctx.anchored ctx.anchorSlot ctx.anchorBoundary ctx.absent)
+      (Nat.zero_le _) le_rfl
+  | succ j =>
+    rcases agreement with agree | justified
+    swap
+    · exact .inr (.inr (.inr justified))
+    rcases finality with crossFinal | direct
+    swap
+    · exact .inr (.inr (.inl direct))
+    -- A later call observes an earlier call's unrealized justified checkpoint, of the epoch before.
+    obtain ⟨m, lm, tm, -, knownM, clockM, mLate, observed, epochSucc, horizonLe, rest⟩ :=
+      observedStart_direct pre ctx pos delivery hclock hacts relays admitted fits bounded
+        (.inl agree) (.inl crossFinal) callTicks calls callerKnown callerClock callBound slotOk
+        replaces
+    rcases rest with ⟨-, later⟩ | collision | justified | direct
+    rotate_left
+    · exact .inr (.inl collision)
+    · exact .inr (.inr (.inr justified))
+    · exact .inr (.inr (.inl direct))
+    by_cases collision : HonestCollision x limit
+    · exact .inr (.inl collision)
+    left
+    rw [← observed] at epochSucc horizonLe later
+    have mBound : tm ≤ limit := by omega
+    obtain ⟨slot', begin, slotOk', slotEq, beginOk, atBegin⟩ :=
+      ctx.atSlots (j + 1) n ln calls.2.1 callerKnown
+    rw [slotOk, Except.ok.injEq] at slotOk'
+    subst slot'
+    obtain rfl : tn = begin.toNat := Option.some.inj (callerClock.symm.trans atBegin)
+    obtain ⟨observedBlock, callerHeld, observedNat, blockLe⟩ := replaces_facts slotOk replaces
+    have callSlotOk := computeStartSlotAtEpoch_of_isStartSlotAtEpoch ctx.positive replaces.1
+    -- The anchor's justified epoch is before the call's.
+    obtain ⟨anchorRoot, -, -, -, anchorJustified, -⟩ := getForkchoiceStore_anchor ctx.anchored
+    have anchorNat : anchor.justifiedCheckpoint.epoch.toNat <
+        (computeEpochAtSlot preset slot).toNat := by
+      have before := UInt64.lt_iff_toNat_lt.mp ctx.anchorEpochBefore
+      rw [anchorJustified]
+      simp only [computeEpochAtSlot, UInt64.toNat_div] at before ⊢
+      have : firstSlot.toNat / preset.SLOTS_PER_EPOCH.toNat ≤
+          slot.toNat / preset.SLOTS_PER_EPOCH.toNat := Nat.div_le_div_right (by omega)
+      omega
+    -- The anchor's time is before the call, and the anchor's block starts by the call's slot.
+    have afterStart := anchor_time_lt_call_direct ctx calls.2.1 callerKnown callerClock
+    have anchorLe : anchorTime.toNat ≤ begin.toNat := by
+      have callerReached := (reachable_direct x (fun _ => Store.Reachable.anchor ctx.anchored) n
+        u ln callerKnown).1
+      have anchorSlotLe := callerReached.anchorSlot_le (UInt64.le_of_eq ctx.anchorSlot) callerHeld
+      obtain ⟨anchorTime', anchorTimeOk', -, anchorLeStart⟩ :=
+        exists_timeAtSlotMs_of_le (UInt64.le_trans anchorSlotLe blockLe) beginOk
+      rw [anchorTimeOk, Except.ok.injEq] at anchorTimeOk'
+      subst anchorTime'
+      exact UInt64.le_iff_toNat_le.mp anchorLeStart
+    -- Coverage, by induction on the time.
+    have cover : ∀ T, T ≤ limit + 1 → HonestHeadsCover x 0 ΔW
+        after.currentEpochObservedJustifiedCheckpoint.root begin.toNat T := by
+      intro T
+      induction T with
+      | zero => intro _ earlier _ high; omega
+      | succ T ih =>
+        intro bound earlier low high w k lw tw hd receiverKnown receiverClock atTime restarts
+          upToDate headOk
+        by_cases before : earlier < T
+        · exact ih (by omega) earlier low before w k lw tw hd receiverKnown receiverClock atTime
+            restarts upToDate headOk
+        have same : earlier = T := by omega
+        subst same
+        have covers := ih (by omega)
+        have kLow : begin.toNat ≤ tw := by omega
+        have kHigh : tw ≤ limit := by omega
+        have headAbove := Store.isAncestor_getHead headOk
+        -- The receiver's last tick left its store, and was long enough after its restarts.
+        obtain ⟨k₀, k₀Lt, tick, lastTick, lk, knownK, clockK, sameState, sub, upToDateK⟩ :=
+          upToDate_at_last_tick_direct x receiverKnown receiverClock
+            (show anchor.timeMs.toNat < tw by omega) upToDate
+        have restartsK := restarts k₀ k₀Lt tick lastTick lk knownK clockK sameState sub
+        have lower := later w k₀ lk tw tick restartsK knownK clockK kLow kHigh upToDateK
+        rw [sameState] at lower
+        by_cases sameEpoch : after.currentEpochObservedJustifiedCheckpoint.epoch =
+            lw.st.state.justifiedCheckpoint.epoch
+        · -- The same epoch: a receiver's justified checkpoint of that epoch is the observed one.
+          have eq := agree u w m k lm lw tm tw knownM clockM mBound receiverKnown receiverClock
+            kHigh _ _ (.inr observed) (.inl rfl) sameEpoch horizonLe
+          rw [eq]
+          exact headAbove
+        -- A later epoch: the justified block descends from the observed one, by its signer.
+        --
+        -- A later justified checkpoint has an honest signer, putting it above the observed block.
+        have laterEpoch : (computeEpochAtSlot preset slot).toNat ≤
+            lw.st.state.justifiedCheckpoint.epoch.toNat := by
+          have le := UInt64.le_iff_toNat_le.mp lower
+          have ne : after.currentEpochObservedJustifiedCheckpoint.epoch.toNat ≠
+              lw.st.state.justifiedCheckpoint.epoch.toNat :=
+            fun h => sameEpoch (UInt64.toNat_inj.mp h)
+          omega
+        have early : slot.toNat ≤
+            lw.st.state.justifiedCheckpoint.epoch.toNat * preset.SLOTS_PER_EPOCH.toNat := by
+          have := Nat.mul_le_mul_right preset.SLOTS_PER_EPOCH.toNat laterEpoch
+          have := (computeStartSlotAtEpoch_ok_iff.mp callSlotOk).2
+          omega
+        obtain ⟨current, currentOk, -, -⟩ := (forwardReachable_direct x
+          (fun _ => Store.ForwardReachable.anchor ctx.anchored) k w lw
+            receiverKnown).1.slots_le_current ctx.slots (UInt64.le_of_eq ctx.anchorSlot)
+        -- The signer is read at the receiver's last tick, which left the same store.
+        obtain ⟨v, member, i', honest, -, msg, sent, data, signed, target, before⟩ :=
+          signedAll w k₀ lk tw current tick knownK clockK (Nat.zero_le _) kHigh upToDateK
+            (by rw [sameState]; exact currentOk)
+            (by rw [sameState]; exact UInt64.lt_iff_toNat_lt.mpr (by omega))
+        rw [sameState] at target
+        obtain ⟨k', -, lv, tv, signerKnown, signerClock, duty⟩ :=
+          exists_maySign_of_signed_direct x unforgeable sent signed honest
+        -- The signer's duty is in the justified epoch, so at or after the call's slot.
+        have dutyCopy := duty
+        obtain ⟨_, -, -, -, -, made, -⟩ := dutyCopy
+        obtain ⟨_, _, _, _, -, -, -, -, dataOk⟩ := made
+        have slotLe : slot ≤ data.slot := by
+          rw [← target, target_epoch_eq_of_getAttestationData dataOk] at early
+          simp only [computeEpochAtSlot, UInt64.toNat_div] at early
+          have := Nat.div_mul_le_self data.slot.toNat preset.SLOTS_PER_EPOCH.toNat
+          exact UInt64.le_iff_toNat_le.mpr (by omega)
+        obtain ⟨low', high'⟩ := duty_window_of_slot_le_direct x fits beginOk receiverKnown
+          receiverClock upToDate currentOk signerKnown signerClock duty slotLe before
+        obtain ⟨justifiedBlock, justifiedKnown⟩ := Store.held_of_isAncestor headAbove
+        -- The signer is in the moved honest set, so it restarted long before its signings.
+        have signerRestarts := signerRestarts_of_upHonest x hclock hacts anchorRoom member
+        have descends := (justified_descends_of_duty_direct x ctx.anchored ctx.anchorSlot
+          ctx.anchorBoundary ctx.roots callerKnown callerClock callerHeld callBound covers
+          (by omega) receiverKnown receiverClock atTime ⟨justifiedBlock, justifiedKnown⟩
+          ((UInt64.le_iff_toNat_le.mp blockLe).trans early) signerKnown signerClock duty
+          (fun n' l' t' data' known' clock' may low lt =>
+            signerRestarts n' l' t' data' known' clock' may (anchorLe.trans low) (by omega))
+          target low' high').resolve_right collision
+        obtain ⟨rootBlock, rootKnown⟩ := Store.held_of_isAncestor descends
+        exact Store.isAncestor_trans justifiedKnown rootKnown headAbove descends
+    exact cover (limit + 1) le_rfl
+
+open Framework.RealStsMulticastMultisetLog in
+/-- From the restart through the limit, up-to-date honest heads descend from the observed root.
+
+The justified checkpoints after the anchor's have signers up and honest from `ΔW` before its time.
+
+Each call is a tick of the caller, and no envelope forges an honest vote.
+
+Otherwise two honest stores collide, or cross-store direct-safety or justified evidence holds. -/
+theorem observedRestart_covers_or_evidence_direct {Δ ΔW ΔR : ℕ} {horizon : Epoch}
+    {g : ForkedBeaconState preset}
+    -- The anchor state is reached by a run from genesis.
+    (pre : Run config checks g ⟨fork, anchorState⟩) (genesis : Genesis config checks g)
+    (parameters : DirectSafety.Parameters preset) (pos : 0 < Δ) (delivery : Delivery x 0 Δ ΔW)
+    (hclock : ClockAtTime x.toObservedRun) (hacts : ActsWithinSkew 0 x.toObservedRun)
+    (relays : RelaysWithin IsBlockOrEnvelope ΔR x) (unforgeable : UnforgeableOnRun x)
+    (admitted : BlocksAdmitted x 0 (ΔR + Δ) limit)
+    (fits : DelayFits fork config genesisTimeMs (ΔR + Δ))
+    (anchored : getForkchoiceStore config anchorState anchorBlock = .ok anchor)
+    (anchorSlot : anchorBlock.slot = anchorState.slot)
+    (anchorBoundary : isStartSlotAtEpoch preset anchorBlock.slot = .ok true)
+    (slots : 0 < config.SLOT_DURATION_MS) (long : 1 < preset.SLOTS_PER_EPOCH)
+    (roots : HeldBlockStateRootsNonzero x limit) (absent : AnchorParentAbsent x limit)
+    (bounded : HonestStoreEpochsBounded x horizon limit)
+    (heldEarly : HeldStatesBeforeUpgrade x limit)
+    (enough : HeldRunStakeFloor x pre horizon limit)
+    (terminal : HeldTerminalStakeFloor x horizon limit) {anchorTime : UInt64}
+    (anchorTimeOk : computeTimeAtSlotMs config genesisTimeMs anchorBlock.slot = .ok anchorTime)
+    (anchorRoom : ΔW ≤ anchorTime.toNat)
+    (signedAll : JustifiedHonestlySigned x anchor.justifiedCheckpoint.epoch
+      (anchorTime.toNat - ΔW) 0 limit)
+    (anchorBefore : getCurrentEpoch anchorState < computeEpochAtSlot preset firstSlot)
+    (atSlots : ∀ i n l, events[i]? = some n → (x.cfg n).nodes u = some l → ∃ slot begin,
+      l.st.state.getCurrentSlot config = .ok slot ∧ slot.toNat = firstSlot.toNat + i ∧
+      computeTimeAtSlotMs config genesisTimeMs slot = .ok begin ∧
+      (x.cfg n).clock u = some begin.toNat)
+    -- Each call of the list is a tick of the caller.
+    (callTicks : ∀ (j : ℕ) m, events[j]? = some m → x.lbl m = .tick u)
+    {i n : ℕ} {fcr after : FastConfirmationStore}
+    (calls : CallAt x u optimistic events (getFastConfirmationStore anchor) i n fcr after)
+    {ln : Local _ _ _} (callerKnown : (x.cfg n).nodes u = some ln) {tn : ℕ}
+    (callerClock : (x.cfg n).clock u = some tn) (callBound : tn ≤ limit)
+    {head base : Root} {slot : Slot}
+    (slotOk : ln.st.state.getCurrentSlot config = .ok slot)
+    (replaces : ln.st.state.ReplacesBase config after head base slot) :
+    HonestHeadsCover x 0 ΔW after.currentEpochObservedJustifiedCheckpoint.root tn (limit + 1) ∨
+    HonestCollision x limit ∨ CrossStoreDirectSafetyEvidence x pre limit ∨
+    CrossStoreJustifiedEvidence x pre limit := by
+  have positive : 0 < preset.SLOTS_PER_EPOCH.toNat := by have := parameters.slots; omega
+  have window : 2 * preset.SLOTS_PER_EPOCH.toNat ≤ preset.SLOTS_PER_HISTORICAL_ROOT.toNat := by
+    have := parameters.roots
+    omega
+  have ctx : CallsCtx x u events firstSlot limit :=
+    ⟨anchored, (DirectSafety.run_justified_separated pre genesis).1, anchorSlot, anchorBoundary,
+      slots, positive, long, window, roots, absent, anchorBefore, atSlots⟩
+  -- Justified checkpoints agree, and finality reads across stores, unless evidence holds.
+  exact observedRestart_core_direct pre ctx pos delivery hclock hacts relays unforgeable admitted
+    fits bounded anchorTimeOk anchorRoom signedAll
+    (selectedCheckpointsAgree_or_evidence_direct x anchored anchorSlot roots absent parameters
+      genesis pre heldEarly enough terminal)
+    (crossStoreFinality_or_evidence_direct x anchored anchorSlot anchorBoundary slots bounded roots
+      absent parameters genesis pre heldEarly enough terminal)
+    callTicks calls callerKnown callerClock callBound slotOk replaces
+
+open Framework.RealStsMulticastMultisetLog in
+/-- At a call that replaces its base, the observed justified checkpoint covers honest heads.
+
+It keeps the call invariant, or one of the evidence alternatives holds.
+
+Honest checkpoints agree, and honest finality reads across stores, to the limit.
+
+Each call is a tick of the caller, and no envelope forges an honest vote. -/
+private theorem observed_facts_direct {Δ ΔW ΔR : ℕ} {horizon anchorEpoch : Epoch}
+    {g : ForkedBeaconState preset} {pre : Run config checks g ⟨fork, anchorState⟩}
+    (ctx : StepCtx x pre Δ ΔW ΔR limit horizon anchorEpoch u events firstSlot)
+    (unforgeable : UnforgeableOnRun x) (selected : SelectedCheckpointsAgree x horizon limit)
+    (finality : ∀ a b i j la lb ta tb, (x.cfg i).nodes a = some la →
+      (x.cfg i).clock a = some ta → ta ≤ limit → (x.cfg j).nodes b = some lb →
+      (x.cfg j).clock b = some tb → tb ≤ limit →
+      ∀ second : Checkpoint, (second = lb.st.state.justifiedCheckpoint ∨
+        second = lb.st.state.unrealizedJustifiedCheckpoint) →
+      la.st.state.finalizedCheckpoint.epoch ≤ second.epoch →
+      lb.st.state.getCheckpointBlock second.root la.st.state.finalizedCheckpoint.epoch =
+        .ok la.st.state.finalizedCheckpoint.root)
+    -- The first call observes the anchor's finalized checkpoint, whose invariant is given.
+    (anchorInvariant : ∀ n ∈ events, ∀ ln tn, (x.cfg n).nodes u = some ln →
+      (x.cfg n).clock u = some tn → tn ≤ limit →
+      CallInvariant x 0 ΔW 0 limit anchor.finalizedCheckpoint.root u n
+        anchor.finalizedCheckpoint.root)
+    -- Each call of the list is a tick of the caller.
+    (callTicks : ∀ (j : ℕ) m, events[j]? = some m → x.lbl m = .tick u)
+    {i n : ℕ} {fcr after : FastConfirmationStore}
+    (calls : CallAt x u optimistic events (getFastConfirmationStore anchor) i n fcr after)
+    {ln : Local _ _ _} (callerKnown : (x.cfg n).nodes u = some ln) {tn : ℕ}
+    (callerClock : (x.cfg n).clock u = some tn) (callBound : tn ≤ limit)
+    {head base : Root} {slot : Slot}
+    (slotOk : ln.st.state.getCurrentSlot config = .ok slot)
+    (replaces : ln.st.state.ReplacesBase config after head base slot) :
+    (CallInvariant x 0 ΔW 0 limit anchor.finalizedCheckpoint.root u n
+        after.currentEpochObservedJustifiedCheckpoint.root ∧
+      -- Its block is on every up-to-date honest head from the call to the limit.
+      HonestHeadsCover x 0 ΔW after.currentEpochObservedJustifiedCheckpoint.root tn
+        (limit + 1)) ∨
+    Bad x pre limit := by
+  obtain ⟨anchorTime, anchorTimeOk, anchorRoom, signedAll⟩ := ctx.signedAll
+  rcases observedRestart_core_direct pre ctx.toCallsCtx ctx.pos ctx.delivery ctx.hclock ctx.hacts
+      ctx.relays unforgeable ctx.admitted ctx.fits ctx.bounded anchorTimeOk anchorRoom
+      (ctx.anchorEpochOk ▸ signedAll) (.inl selected) (.inl finality) callTicks calls callerKnown
+      callerClock callBound slotOk replaces with coverAll | collision | direct | justified
+  rotate_left
+  · exact .inr (.inl collision)
+  · exact .inr (.inr (.inr (.inl direct)))
+  · exact .inr (.inr (.inr (.inr (.inl justified))))
+  refine .inl ⟨?_, coverAll⟩
+  cases i with
+  | zero =>
+    -- The first call observes the anchor's finalized checkpoint.
+    rw [(call_zero_direct ctx.long calls).2]
+    exact anchorInvariant n (List.mem_of_getElem? calls.2.1) ln tn callerKnown callerClock
+      callBound
+  | succ j =>
+    obtain ⟨slot', begin, slotOk', -, beginOk, timeEq⟩ :=
+      ctx.atSlots (j + 1) n ln calls.2.1 callerKnown
+    rw [slotOk, Except.ok.injEq] at slotOk'
+    subst slot'
+    obtain rfl : tn = begin.toNat := Option.some.inj (callerClock.symm.trans timeEq)
+    obtain ⟨observedBlock, callerHeld, observedNat, -⟩ := replaces_facts slotOk replaces
+    have callSlotOk := computeStartSlotAtEpoch_of_isStartSlotAtEpoch ctx.positive replaces.1
+    intro l known'
+    obtain rfl : ln = l := Option.some.inj (callerKnown.symm.trans known')
+    refine ⟨?_, ?_, ?_⟩
+    · -- From the next slot.
+      intro slot2 next following slotOk2 nextOk followingOk
+      rw [slotOk, Except.ok.injEq] at slotOk2
+      subst slot2
+      have nextNat := (addChecked_ok_iff.mp nextOk).2
+      simp only [UInt64.toNat_one] at nextNat
+      obtain ⟨start', startOk', -, startLe⟩ := exists_timeAtSlotMs_of_le
+        (UInt64.le_iff_toNat_le.mpr (by omega) : slot ≤ next) followingOk
+      rw [beginOk, Except.ok.injEq] at startOk'
+      subst start'
+      exact honestHeadsCover_mono_direct coverAll (UInt64.le_iff_toNat_le.mp startLe) le_rfl
+    · -- The observed block is its own recent historical root, covered from the epoch start.
+      intro epoch rootEpoch epochOk2 rootEpochOk near
+      obtain rfl := Store.getCurrentStoreEpoch_eq slotOk epochOk2
+      exact ⟨_, rootEpoch, slot, begin,
+        Store.isAncestor_self (node := ⟨after.currentEpochObservedJustifiedCheckpoint.root,
+          .pending⟩) callerHeld, rootEpochOk, near, callSlotOk, beginOk, coverAll⟩
+    · -- The observed block is not of the current epoch.
+      intro epoch epochOk2 rootEpochOk
+      exfalso
+      obtain rfl := Store.getCurrentStoreEpoch_eq slotOk epochOk2
+      obtain ⟨found, foundHeld, rootEq⟩ := ConfirmedCalls.found_of_blockEpoch rootEpochOk
+      rw [callerHeld, Option.some.injEq] at foundHeld
+      subst foundHeld
+      have := congrArg UInt64.toNat rootEq
+      omega
 
 end EthLib.Consensus.Models.Network.Direct
