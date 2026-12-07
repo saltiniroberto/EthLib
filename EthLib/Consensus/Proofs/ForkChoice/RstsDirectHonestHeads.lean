@@ -19,7 +19,7 @@ So up-to-date honest stores, up at the slot starts after their justified epoch's
 
 The receiver is read right after its ticks, restarted long enough before each of them.
 
-The ticks at a slot start and just before it are the receiver's prompt readings.
+The ticks at a slot start are the receiver's prompt readings.
 -/
 
 @[expose] public section
@@ -41,9 +41,9 @@ open Framework.RealStsMulticastMultisetLog in
 
 Otherwise its justified checkpoint descends from the root, or bounded honest stores collide.
 
-The receiver is read right after a tick in the next slot or later, and is up at its two prompts.
+The receiver is read right after a tick in the next slot or later, and is up at the next slot start.
 
-It is restarted long enough before its ticks at slot starts, and just before them, up to then. -/
+It is restarted long enough before its ticks at slot starts up to then. -/
 theorem latest_rank_of_voteAt_direct
     {x : Exec (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs
       anchor)} {Δ ΔW ΔR : ℕ} (pos : 0 < Δ) (delivery : Delivery x 0 Δ ΔW)
@@ -74,10 +74,8 @@ theorem latest_rank_of_voteAt_direct
     (slotTimeOk : computeTimeAtSlotMs config genesisTimeMs slot = .ok slotTime)
     (followingTimeOk : computeTimeAtSlotMs config genesisTimeMs followingSlot = .ok followingTime)
     (deadlineOk : IsAttestationDeadline fork config genesisTimeMs slot deadline)
-    -- The receiver came online by the deadline, and is up at the next slot start and just before.
+    -- The receiver came online by the deadline, and is up at the next slot start.
     {m t₀ : ℕ} (online : ComesOnlineAt x w m t₀) (started : t₀ ≤ deadline)
-    (upBefore : ∃ i t, (x.cfg i).clock w = some t ∧ t + 1 = followingTime.toNat ∧
-      (x.cfg i).nodes w ≠ none ∧ w ∉ (x.cfg i).crashed)
     (upAt : ∃ i, (x.cfg i).clock w = some followingTime.toNat ∧ (x.cfg i).nodes w ≠ none ∧
       w ∉ (x.cfg i).crashed)
     -- The receiver is read right after a tick at or after the next slot start.
@@ -87,11 +85,6 @@ theorem latest_rank_of_voteAt_direct
     (boundaryLe : followingTime.toNat ≤ time)
     -- It is restarted long enough before its ticks at slot starts up to its reading.
     (restartsAt : RestartsFromSlots x 0 ΔW w time)
-    -- It is also restarted long enough before its ticks just before those slot starts.
-    (restartsBefore : ∀ slot (start : UInt64),
-      computeTimeAtSlotMs config genesisTimeMs slot = .ok start → start.toNat ≤ time →
-      ∀ t, t + 1 = start.toNat → ∀ j, x.lbl j = .tick w → (x.cfg (j + 1)).clock w = some t →
-      RestartsBefore x 0 ΔW j w)
     (upToDate : UpToDate config checks sources time lk.st.view lk.st.state)
     -- The voter is not corrupted at the receiver's tick, so at no earlier step.
     (honest : v ∉ (x.cfg k).adv)
@@ -153,20 +146,12 @@ theorem latest_rank_of_voteAt_direct
       receiverKnown receiverClock le_rfl root block rootBlock held known
     exact eq ▸ held
   have genesis := genesisTimeMs_eq_of_honest_direct x vote.known vote.genesis w
-  -- The receiver is prompt right after ticks just before the next slot start and at it.
-  obtain ⟨⟨pre, lp, tp, preActs, preKnown, preClock, preEq, preLate, preUp⟩,
-      ⟨boundary, lb, boundaryActs, boundaryKnown, boundaryClock, boundaryUp⟩⟩ :=
-    exists_duty_boundaries_direct fits (Prompt.of_le_direct prompt boundaryLe) online nextSlotOk
-      slotTimeOk followingTimeOk deadlineOk started upBefore upAt
-  have preLe : pre ≤ k := by
-    by_contra h
-    have := own_clock_mono x receiverClock preClock (by omega)
-    omega
-  -- Those ticks are at a slot start or just before it, up to the receiver's reading.
-  have preRestarts : RestartsBefore x 0 ΔW pre w :=
-    restartsBefore followingSlot followingTime followingTimeOk boundaryLe tp preEq pre preActs
-      preClock
-  -- The vote's tick and the prompt tick are read at their real times, a delay apart.
+  -- The receiver is prompt right after a tick at the next slot start.
+  have startedBefore : t₀ ≤ followingTime.toNat := by omega
+  obtain ⟨boundary, lb, boundaryActs, boundaryKnown, boundaryClock, boundaryUp⟩ :=
+    ((Prompt.of_le_direct prompt boundaryLe) w followingSlot followingTime followingTimeOk m t₀
+      online startedBefore (Nat.le_refl _)) upAt
+  -- The vote's tick and a later tick are read at their real times, a delay apart.
   have deliveredBy {j : ℕ} {tj : ℕ} (actsJ : x.lbl j = .tick w)
       (clockJ : (x.cfg (j + 1)).clock w = some tj) (lateJ : deadline + (ΔR + Δ) ≤ tj) :
       max (x.stamp (n + 1)) 0 + (ΔR + Δ) ≤ x.stamp (j + 1) := by
@@ -177,45 +162,43 @@ theorem latest_rank_of_voteAt_direct
       (GST := 0) (Δ := ΔR + Δ) (by simpa using lateJ)
     push_cast at bound
     exact bound
+  -- The vote arrives at the next slot start, or at the receiver's own tick at that time.
+  obtain ⟨arrival, la, arrivalActs, arrivalRestarts, arrivalKnown, arrivalClock, arrivalUp,
+      arrivalLe⟩ : ∃ arrival la, x.lbl arrival = .tick w ∧
+      RestartsBefore x 0 ΔW arrival w ∧ (x.cfg (arrival + 1)).nodes w = some la ∧
+      (x.cfg (arrival + 1)).clock w = some followingTime.toNat ∧
+      UpToDate config checks sources followingTime.toNat la.st.view la.st.state ∧
+      arrival ≤ k := by
+    by_cases same : followingTime.toNat = time
+    · exact ⟨k, lk, acts, restarts, receiverKnown, same ▸ receiverClock, same ▸ upToDate,
+        le_rfl⟩
+    · have boundaryBefore : boundary ≤ k := by
+        by_contra h
+        have := own_clock_mono x receiverClock boundaryClock (by omega)
+        omega
+      exact ⟨boundary, lb, boundaryActs, restartsAt followingSlot followingTime followingTimeOk
+        boundaryLe boundary boundaryActs boundaryClock, boundaryKnown, boundaryClock, boundaryUp,
+        boundaryBefore⟩
+  -- The voter's head block is delivered by that tick too.
   rcases blocks_or_justified_covers_direct x pos delivery hclock hacts relays admitted anchored
-      anchorSlot anchorBoundary chain vote.known preActs preRestarts preKnown preClock preLe acts
-      restarts receiverKnown receiverClock le_rfl (deliveredBy preActs preClock preLate) preUp
-      headKnown sourceKnown known supports
-      ((rootFinal (pre + 1) lp tp (by omega) preKnown preClock (by omega) preUp).imp_left
+      anchorSlot anchorBoundary chain vote.known arrivalActs arrivalRestarts arrivalKnown
+      arrivalClock arrivalLe acts
+      restarts receiverKnown receiverClock le_rfl (deliveredBy arrivalActs arrivalClock (by omega))
+      arrivalUp headKnown sourceKnown known supports
+      ((rootFinal (arrival + 1) la followingTime.toNat (by omega) arrivalKnown arrivalClock
+        (by omega) arrivalUp).imp_left
         (Or.imp_right (· head headOk))) with delivered | collision
   swap
   · exact .inr collision
   rcases delivered with admittedHead | ⟨covered, unfit⟩
   swap
-  · exact .inl (.inr ⟨covered, pre + 1, lp, tp, by omega, preKnown, preClock, by omega, preUp,
-      fun fits => unfit (fits.imp_right (· head headOk))⟩)
-  -- The vote arrives at the next slot start, or at the receiver's own tick at that time.
-  obtain ⟨arrival, la, arrivalActs, arrivalRestarts, arrivalKnown, arrivalClock, arrivalUp,
-      preArrival, arrivalLe⟩ : ∃ arrival la, x.lbl arrival = .tick w ∧
-      RestartsBefore x 0 ΔW arrival w ∧ (x.cfg (arrival + 1)).nodes w = some la ∧
-      (x.cfg (arrival + 1)).clock w = some followingTime.toNat ∧
-      UpToDate config checks sources followingTime.toNat la.st.view la.st.state ∧
-      pre ≤ arrival ∧ arrival ≤ k := by
-    by_cases same : followingTime.toNat = time
-    · exact ⟨k, lk, acts, restarts, receiverKnown, same ▸ receiverClock, same ▸ upToDate,
-        preLe, le_rfl⟩
-    · have boundaryBefore : boundary ≤ k := by
-        by_contra h
-        have := own_clock_mono x receiverClock boundaryClock (by omega)
-        omega
-      have preBefore : pre ≤ boundary := by
-        by_contra h
-        have := own_clock_mono x boundaryClock preClock (by omega)
-        omega
-      exact ⟨boundary, lb, boundaryActs, restartsAt followingSlot followingTime followingTimeOk
-        boundaryLe boundary boundaryActs boundaryClock, boundaryKnown, boundaryClock, boundaryUp,
-        preBefore, boundaryBefore⟩
+  · exact .inl (.inr ⟨covered, arrival + 1, la, followingTime.toNat, by omega, arrivalKnown,
+      arrivalClock, by omega, arrivalUp, fun fits => unfit (fits.imp_right (· head headOk))⟩)
   have currentOk : la.st.state.getCurrentSlot config = .ok followingSlot :=
     getCurrentSlot_of_slot_start_direct x slots arrivalKnown arrivalClock
       (genesis (arrival + 1) la arrivalKnown) followingTimeOk rfl arrivalUp
   have votedKnown : la.st.state.blocks[attestation.data.beaconBlockRoot]? = some headBlock :=
-    dataRoot ▸ blocks_of_le_direct x (Nat.succ_le_succ preArrival) preKnown arrivalKnown
-      admittedHead
+    dataRoot ▸ admittedHead
   -- The receiver reads the vote's target as the voter does.
   have targetRead := vote.data_target_direct anchored anchorSlot anchorBoundary
     (nonzero v n l deadline vote.known vote.atTime deadlineLe)
@@ -248,6 +231,7 @@ theorem latest_rank_of_voteAt_direct
   swap
   · exact .inr collision
   exact .inl (.inl ⟨latest, latestOk, rank⟩)
+
 
 /-! ## The heads of up-to-date honest stores -/
 
@@ -385,8 +369,8 @@ private theorem justifiedState_or_evidence_direct
       have startedW : tw₀ ≤ followingTime.toNat :=
         le_clock_of_comesOnlineAt onlineW (Nat.le_of_lt owLt) clockW
       obtain ⟨boundary, lb, boundaryActs, boundaryKnown, boundaryClock, boundaryUp⟩ :=
-        (prompt w (data.slot + 1) followingTime followingTimeOk ow tw₀ onlineW startedW
-          (by omega)).1 ⟨iw, clockW, nodesW, upW⟩
+        prompt w (data.slot + 1) followingTime followingTimeOk ow tw₀ onlineW startedW
+          (by omega) ⟨iw, clockW, nodesW, upW⟩
       have boundaryBefore : boundary ≤ k := by
         by_contra h
         have := own_clock_mono x clock boundaryClock (by omega)

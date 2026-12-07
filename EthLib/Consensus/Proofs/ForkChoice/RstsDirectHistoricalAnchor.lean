@@ -172,20 +172,14 @@ theorem source_surplus_or_historical_evidence_direct
     (epochStartTimeOk : computeTimeAtSlotMs config genesisTimeMs epochStart = .ok epochStartTime)
     (loEpoch : lo ≤ epochStartTime.toNat)
     (historyCovers : HonestHeadsCover x 0 ΔW historical epochStartTime.toNat tu)
-    -- The caller came online by its epoch's start, and is up at each later slot start and before.
+    -- The caller came online by its epoch's start, and is up at each later slot start.
     {o t₀ : ℕ} (callerOnline : ComesOnlineAt x u o t₀) (callerStarted : t₀ ≤ epochStartTime.toNat)
     (callerUp : ∀ s (start : UInt64), computeTimeAtSlotMs config genesisTimeMs s = .ok start →
       epochStartTime.toNat < start.toNat → start.toNat ≤ tu →
-      (∃ i, (x.cfg i).clock u = some start.toNat ∧ (x.cfg i).nodes u ≠ none ∧
-        u ∉ (x.cfg i).crashed) ∧
-      ∃ i t, (x.cfg i).clock u = some t ∧ t + 1 = start.toNat ∧ (x.cfg i).nodes u ≠ none ∧
+      ∃ i, (x.cfg i).clock u = some start.toNat ∧ (x.cfg i).nodes u ≠ none ∧
         u ∉ (x.cfg i).crashed)
-    -- It is restarted long enough before its ticks at slot starts, and just before them.
+    -- It is restarted long enough before its ticks at slot starts.
     (callerRestartsAt : RestartsFromSlots x 0 ΔW u tu)
-    (callerRestartsBefore : ∀ slot (start : UInt64),
-      computeTimeAtSlotMs config genesisTimeMs slot = .ok start → start.toNat ≤ tu →
-      ∀ t, t + 1 = start.toNat → ∀ j, x.lbl j = .tick u → (x.cfg (j + 1)).clock u = some t →
-      RestartsBefore x 0 ΔW j u)
     -- The receiver is read right after a tick of its own, after its restarts by the catch-up bound.
     {w : ValidatorIndex} {k : ℕ} (receiverTick : x.lbl k = .tick w)
     (receiverRestarts : RestartsBefore x 0 ΔW k w)
@@ -212,22 +206,16 @@ theorem source_surplus_or_historical_evidence_direct
       receiverLast)
     -- The receiver came online by each deadline from the parent's slot on.
     --
-    -- It is up at the start of each slot after one from the parent's slot on, and just before.
+    -- It is up at the start of each slot after one from the parent's slot on.
     {o' t₁ : ℕ} (receiverOnline : ComesOnlineAt x w o' t₁)
     (receiverStarted : ∀ s d, parent.slot ≤ s →
       IsAttestationDeadline fork config genesisTimeMs s d → t₁ ≤ d)
     (receiverUp : ∀ s next (start : UInt64), parent.slot ≤ s → s < current →
       addChecked s 1 = .ok next → computeTimeAtSlotMs config genesisTimeMs next = .ok start →
-      (∃ i, (x.cfg i).clock w = some start.toNat ∧ (x.cfg i).nodes w ≠ none ∧
-        w ∉ (x.cfg i).crashed) ∧
-      ∃ i t, (x.cfg i).clock w = some t ∧ t + 1 = start.toNat ∧ (x.cfg i).nodes w ≠ none ∧
+      ∃ i, (x.cfg i).clock w = some start.toNat ∧ (x.cfg i).nodes w ≠ none ∧
         w ∉ (x.cfg i).crashed)
-    -- It is restarted long enough before its ticks at slot starts, and just before them.
+    -- It is restarted long enough before its ticks at slot starts.
     (receiverRestartsAt : RestartsFromSlots x 0 ΔW w time)
-    (receiverRestartsBefore : ∀ slot (start : UInt64),
-      computeTimeAtSlotMs config genesisTimeMs slot = .ok start → start.toNat ≤ time →
-      ∀ t, t + 1 = start.toNat → ∀ j, x.lbl j = .tick w → (x.cfg (j + 1)).clock w = some t →
-      RestartsBefore x 0 ΔW j w)
     -- Each counted validator is up where its clock reads each of its deadlines in the window.
     (dutiesUp : ∀ v ∈ UpHonest x (lo - ΔW) time, ∀ s committeeIndex, slot ≤ s →
       s ≤ receiverLast → assignment.committee v s = some committeeIndex →
@@ -282,11 +270,11 @@ theorem source_surplus_or_historical_evidence_direct
     discountOk adversaryOk margin callerTime sourceReads firstTimeOk loFirst room reserve bounded
     roots unslashed ceiling parameters genesis pre heldEarly enough terminal rootCovers headDescends
     historicalBelow callerEpochOk historicalEpochOk near epochStartOk epochStartTimeOk loEpoch
-    historyCovers callerOnline callerStarted callerUp callerRestartsAt callerRestartsBefore
+    historyCovers callerOnline callerStarted callerUp callerRestartsAt
     receiverTick receiverRestarts receiverKnown receiverClock upToDate known finality receiverHeadOk
     receiverParent stateOk currentOk receiverEpochOk receiverNear receiverLastOk windowOk
     participantsOk exit receiverOnline receiverStarted receiverUp receiverRestartsAt
-    receiverRestartsBefore membersOnline dutiesUp absent
+    membersOnline dutiesUp absent
     (fun gloas => absurd gloas (Nat.not_le_of_lt preGloas))
 
 /-! ## The receiver's head after a historical margin -/
@@ -385,20 +373,14 @@ theorem isAncestor_getHead_of_historical_anchor_with_direct
     (epochStartTimeOk : computeTimeAtSlotMs config genesisTimeMs epochStart = .ok epochStartTime)
     (loEpoch : lo ≤ epochStartTime.toNat)
     (historyCovers : HonestHeadsCover x 0 ΔW historical epochStartTime.toNat tu)
-    -- The caller came online by its epoch's start, and is up at each later slot start and before.
+    -- The caller came online by its epoch's start, and is up at each later slot start.
     {o t₀ : ℕ} (callerOnline : ComesOnlineAt x u o t₀) (callerStarted : t₀ ≤ epochStartTime.toNat)
     (callerUp : ∀ s (start : UInt64), computeTimeAtSlotMs config genesisTimeMs s = .ok start →
       epochStartTime.toNat < start.toNat → start.toNat ≤ tu →
-      (∃ i, (x.cfg i).clock u = some start.toNat ∧ (x.cfg i).nodes u ≠ none ∧
-        u ∉ (x.cfg i).crashed) ∧
-      ∃ i t, (x.cfg i).clock u = some t ∧ t + 1 = start.toNat ∧ (x.cfg i).nodes u ≠ none ∧
+      ∃ i, (x.cfg i).clock u = some start.toNat ∧ (x.cfg i).nodes u ≠ none ∧
         u ∉ (x.cfg i).crashed)
-    -- It is restarted long enough before its ticks at slot starts, and just before them.
+    -- It is restarted long enough before its ticks at slot starts.
     (callerRestartsAt : RestartsFromSlots x 0 ΔW u tu)
-    (callerRestartsBefore : ∀ slot (start : UInt64),
-      computeTimeAtSlotMs config genesisTimeMs slot = .ok start → start.toNat ≤ tu →
-      ∀ t, t + 1 = start.toNat → ∀ j, x.lbl j = .tick u → (x.cfg (j + 1)).clock u = some t →
-      RestartsBefore x 0 ΔW j u)
     -- The receiver is read right after a tick of its own, after its restarts by the catch-up bound.
     {w : ValidatorIndex} {k : ℕ} (receiverTick : x.lbl k = .tick w)
     (receiverRestarts : RestartsBefore x 0 ΔW k w)
@@ -425,22 +407,16 @@ theorem isAncestor_getHead_of_historical_anchor_with_direct
       exitAllowance)
     -- The receiver came online by each deadline from the parent's slot on.
     --
-    -- It is up at the start of each slot after one from the parent's slot on, and just before.
+    -- It is up at the start of each slot after one from the parent's slot on.
     {o' t₁ : ℕ} (receiverOnline : ComesOnlineAt x w o' t₁)
     (receiverStarted : ∀ s d, parent.slot ≤ s →
       IsAttestationDeadline fork config genesisTimeMs s d → t₁ ≤ d)
     (receiverUp : ∀ s next (start : UInt64), parent.slot ≤ s → s < current →
       addChecked s 1 = .ok next → computeTimeAtSlotMs config genesisTimeMs next = .ok start →
-      (∃ i, (x.cfg i).clock w = some start.toNat ∧ (x.cfg i).nodes w ≠ none ∧
-        w ∉ (x.cfg i).crashed) ∧
-      ∃ i t, (x.cfg i).clock w = some t ∧ t + 1 = start.toNat ∧ (x.cfg i).nodes w ≠ none ∧
+      ∃ i, (x.cfg i).clock w = some start.toNat ∧ (x.cfg i).nodes w ≠ none ∧
         w ∉ (x.cfg i).crashed)
-    -- It is restarted long enough before its ticks at slot starts, and just before them.
+    -- It is restarted long enough before its ticks at slot starts.
     (receiverRestartsAt : RestartsFromSlots x 0 ΔW w time)
-    (receiverRestartsBefore : ∀ slot (start : UInt64),
-      computeTimeAtSlotMs config genesisTimeMs slot = .ok start → start.toNat ≤ time →
-      ∀ t, t + 1 = start.toNat → ∀ j, x.lbl j = .tick w → (x.cfg (j + 1)).clock w = some t →
-      RestartsBefore x 0 ΔW j w)
     -- Each counted validator is up where its clock reads each of its deadlines in the window.
     (dutiesUp : ∀ v ∈ UpHonest x (lo - ΔW) time, ∀ s committeeIndex, slot ≤ s →
       s ≤ receiverLast → assignment.committee v s = some committeeIndex →
@@ -488,11 +464,11 @@ theorem isAncestor_getHead_of_historical_anchor_with_direct
     discountOk adversaryOk margin callerTime sourceReads firstTimeOk loFirst room reserve bounded
     roots unslashed ceiling parameters genesis pre heldEarly enough terminal rootCovers headDescends
     historicalBelow callerEpochOk historicalEpochOk near epochStartOk epochStartTimeOk loEpoch
-    historyCovers callerOnline callerStarted callerUp callerRestartsAt callerRestartsBefore
+    historyCovers callerOnline callerStarted callerUp callerRestartsAt
     receiverTick receiverRestarts receiverKnown receiverClock upToDate known finality receiverHeadOk
     receiverParent stateOk currentOk receiverEpochOk receiverNear receiverLastOk windowOk
     participantsOk exit receiverOnline receiverStarted receiverUp receiverRestartsAt
-    receiverRestartsBefore membersOnline dutiesUp absent registries
+    membersOnline dutiesUp absent registries
   have applyHead (headRoute) := ancestor_head_of_window_margin_direct x anchored hclock hacts
     (call := n + 1) (n := k) (windowFirst := lo - ΔW)
     callerKnown callerClock callerTime membership receiverTick receiverKnown receiverClock le_rfl
@@ -600,20 +576,14 @@ theorem isAncestor_getHead_of_historical_anchor_direct
     (epochStartTimeOk : computeTimeAtSlotMs config genesisTimeMs epochStart = .ok epochStartTime)
     (loEpoch : lo ≤ epochStartTime.toNat)
     (historyCovers : HonestHeadsCover x 0 ΔW historical epochStartTime.toNat tu)
-    -- The caller came online by its epoch's start, and is up at each later slot start and before.
+    -- The caller came online by its epoch's start, and is up at each later slot start.
     {o t₀ : ℕ} (callerOnline : ComesOnlineAt x u o t₀) (callerStarted : t₀ ≤ epochStartTime.toNat)
     (callerUp : ∀ s (start : UInt64), computeTimeAtSlotMs config genesisTimeMs s = .ok start →
       epochStartTime.toNat < start.toNat → start.toNat ≤ tu →
-      (∃ i, (x.cfg i).clock u = some start.toNat ∧ (x.cfg i).nodes u ≠ none ∧
-        u ∉ (x.cfg i).crashed) ∧
-      ∃ i t, (x.cfg i).clock u = some t ∧ t + 1 = start.toNat ∧ (x.cfg i).nodes u ≠ none ∧
+      ∃ i, (x.cfg i).clock u = some start.toNat ∧ (x.cfg i).nodes u ≠ none ∧
         u ∉ (x.cfg i).crashed)
-    -- It is restarted long enough before its ticks at slot starts, and just before them.
+    -- It is restarted long enough before its ticks at slot starts.
     (callerRestartsAt : RestartsFromSlots x 0 ΔW u tu)
-    (callerRestartsBefore : ∀ slot (start : UInt64),
-      computeTimeAtSlotMs config genesisTimeMs slot = .ok start → start.toNat ≤ tu →
-      ∀ t, t + 1 = start.toNat → ∀ j, x.lbl j = .tick u → (x.cfg (j + 1)).clock u = some t →
-      RestartsBefore x 0 ΔW j u)
     -- The receiver is read right after a tick of its own, after its restarts by the catch-up bound.
     {w : ValidatorIndex} {k : ℕ} (receiverTick : x.lbl k = .tick w)
     (receiverRestarts : RestartsBefore x 0 ΔW k w)
@@ -640,22 +610,16 @@ theorem isAncestor_getHead_of_historical_anchor_direct
       receiverLast)
     -- The receiver came online by each deadline from the parent's slot on.
     --
-    -- It is up at the start of each slot after one from the parent's slot on, and just before.
+    -- It is up at the start of each slot after one from the parent's slot on.
     {o' t₁ : ℕ} (receiverOnline : ComesOnlineAt x w o' t₁)
     (receiverStarted : ∀ s d, parent.slot ≤ s →
       IsAttestationDeadline fork config genesisTimeMs s d → t₁ ≤ d)
     (receiverUp : ∀ s next (start : UInt64), parent.slot ≤ s → s < current →
       addChecked s 1 = .ok next → computeTimeAtSlotMs config genesisTimeMs next = .ok start →
-      (∃ i, (x.cfg i).clock w = some start.toNat ∧ (x.cfg i).nodes w ≠ none ∧
-        w ∉ (x.cfg i).crashed) ∧
-      ∃ i t, (x.cfg i).clock w = some t ∧ t + 1 = start.toNat ∧ (x.cfg i).nodes w ≠ none ∧
+      ∃ i, (x.cfg i).clock w = some start.toNat ∧ (x.cfg i).nodes w ≠ none ∧
         w ∉ (x.cfg i).crashed)
-    -- It is restarted long enough before its ticks at slot starts, and just before them.
+    -- It is restarted long enough before its ticks at slot starts.
     (receiverRestartsAt : RestartsFromSlots x 0 ΔW w time)
-    (receiverRestartsBefore : ∀ slot (start : UInt64),
-      computeTimeAtSlotMs config genesisTimeMs slot = .ok start → start.toNat ≤ time →
-      ∀ t, t + 1 = start.toNat → ∀ j, x.lbl j = .tick w → (x.cfg (j + 1)).clock w = some t →
-      RestartsBefore x 0 ΔW j w)
     -- Each counted validator is up where its clock reads each of its deadlines in the window.
     (dutiesUp : ∀ v ∈ UpHonest x (lo - ΔW) time, ∀ s committeeIndex, slot ≤ s →
       s ≤ receiverLast → assignment.committee v s = some committeeIndex →
@@ -686,11 +650,11 @@ theorem isAncestor_getHead_of_historical_anchor_direct
     discountOk adversaryOk margin callerTime sourceReads firstTimeOk loFirst room reserve bounded
     roots unslashed ceiling parameters genesis pre heldEarly enough terminal rootCovers headDescends
     historicalBelow callerEpochOk historicalEpochOk near epochStartOk epochStartTimeOk loEpoch
-    historyCovers callerOnline callerStarted callerUp callerRestartsAt callerRestartsBefore
+    historyCovers callerOnline callerStarted callerUp callerRestartsAt
     receiverTick receiverRestarts receiverKnown receiverClock upToDate known finality receiverHeadOk
     receiverParent stateOk currentOk receiverEpochOk receiverNear receiverLastOk windowOk
     participantsOk exit receiverOnline receiverStarted receiverUp receiverRestartsAt
-    receiverRestartsBefore dutiesUp absent
+    dutiesUp absent
     (fun gloas => absurd gloas (Nat.not_le_of_lt preGloas)) membership drift reads scoreOk tree
       route
 

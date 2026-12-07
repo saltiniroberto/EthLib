@@ -90,13 +90,11 @@ theorem Prompt.of_le_direct
 
 /-! ## The prompt reads around a duty -/
 
-/-- Prompt processing supplies both receiver reads around a duty's next slot boundary.
+/-- Prompt processing supplies the receiver read at a duty's next slot boundary.
 
-The receiver came online by the duty's deadline, and is up where its clock reads either time.
+The receiver came online by the duty's deadline, and is up where its clock reads the boundary.
 
-Each read is right after a tick of the receiver.
-
-Before the boundary, its clock reads at least the deadline plus the delay. -/
+The read is right after a tick of the receiver. -/
 theorem exists_duty_boundaries_direct
     {x : Framework.RealStsMulticastMultisetLog.Exec
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor)}
@@ -108,22 +106,14 @@ theorem exists_duty_boundaries_direct
     (followingOk : computeTimeAtSlotMs config genesisTimeMs next = .ok following)
     (deadline : IsAttestationDeadline fork config genesisTimeMs slot time)
     (started : t₀ ≤ time)
-    (upBefore : ∃ i t, (x.cfg i).clock w = some t ∧ t + 1 = following.toNat ∧
-      (x.cfg i).nodes w ≠ none ∧ w ∉ (x.cfg i).crashed)
     (upAt : ∃ i, (x.cfg i).clock w = some following.toNat ∧ (x.cfg i).nodes w ≠ none ∧
       w ∉ (x.cfg i).crashed) :
-    (∃ k l t, x.lbl k = .tick w ∧ (x.cfg (k + 1)).nodes w = some l ∧
-      (x.cfg (k + 1)).clock w = some t ∧ t + 1 = following.toNat ∧ time + Δ ≤ t ∧
-      UpToDate config checks sources t l.st.view l.st.state) ∧
-    (∃ k l, x.lbl k = .tick w ∧ (x.cfg (k + 1)).nodes w = some l ∧
+    ∃ k l, x.lbl k = .tick w ∧ (x.cfg (k + 1)).nodes w = some l ∧
       (x.cfg (k + 1)).clock w = some following.toNat ∧
-      UpToDate config checks sources following.toNat l.st.view l.st.state) := by
+      UpToDate config checks sources following.toNat l.st.view l.st.state := by
   have before := fits.before_boundary nextOk startOk followingOk deadline
-  have startedBefore : t₀ < following.toNat := by omega
-  obtain ⟨boundary, preboundary⟩ :=
-    prompt w next following followingOk m t₀ online startedBefore.le (Nat.le_refl _)
-  obtain ⟨k, l, t, tick, known, clock, atTime, current⟩ := preboundary startedBefore upBefore
-  exact ⟨⟨k, l, t, tick, known, clock, atTime, by omega, current⟩, boundary upAt⟩
+  have startedBefore : t₀ ≤ following.toNat := by omega
+  exact prompt w next following followingOk m t₀ online startedBefore (Nat.le_refl _) upAt
 
 /-! ## The votes that duties ask -/
 

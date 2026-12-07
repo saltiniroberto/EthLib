@@ -176,7 +176,7 @@ theorem latest_signed_of_prompt_direct
     HonestCollision x tk := by
   -- The receiver is up to date right after a tick at the start of the next slot.
   obtain ⟨j, lj, acts, receiverKnown, receiverClock, fixed⟩ :=
-    (prompt w next following followingOk m t₁ receiverOnline receiverStarted after.le).1 upAt
+    prompt w next following followingOk m t₁ receiverOnline receiverStarted after.le upAt
   -- That tick is before `k`, since its own clock reads less there.
   have later : j ≤ k := by
     by_contra! beyond

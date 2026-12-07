@@ -15,7 +15,7 @@ Otherwise the receiver's justified block descends from the root, or two honest s
 
 The receiver is read right after a tick of its own, restarted long enough before it.
 
-It is up at the slot starts after the duties and just before them, where the votes are owed to it.
+It is up at the slot starts after the duties, where the votes are owed to it.
 
 Each voter came online by the interval's first time and is up where its clock reads its deadline.
 -/
@@ -71,13 +71,7 @@ theorem mem_supportersOf_of_duty_interval_core_direct
     (safe : HonestHeadsCover x 0 ΔW root first time)
     -- The receiver came online by the first time.
     {w : ValidatorIndex} {m t₀ : ℕ} (online : ComesOnlineAt x w m t₀) (started : t₀ ≤ first)
-    -- It is up just before each slot start that follows a slot of the interval.
-    (upBefore : ∀ slot following (start : UInt64), begin ≤ slot → slot < next →
-      addChecked slot 1 = .ok following →
-      computeTimeAtSlotMs config genesisTimeMs following = .ok start →
-      ∃ i t, (x.cfg i).clock w = some t ∧ t + 1 = start.toNat ∧ (x.cfg i).nodes w ≠ none ∧
-        w ∉ (x.cfg i).crashed)
-    -- It is up at each of those slot starts too.
+    -- It is up at each slot start that follows a slot of the interval.
     (upAt : ∀ slot following (start : UInt64), begin ≤ slot → slot < next →
       addChecked slot 1 = .ok following →
       computeTimeAtSlotMs config genesisTimeMs following = .ok start →
@@ -89,11 +83,6 @@ theorem mem_supportersOf_of_duty_interval_core_direct
     (receiverClock : (x.cfg (k + 1)).clock w = some time)
     -- It is restarted long enough before its ticks at slot starts up to its reading.
     (restartsAt : RestartsFromSlots x 0 ΔW w time)
-    -- It is also restarted long enough before its ticks just before those slot starts.
-    (restartsBefore : ∀ slot (start : UInt64),
-      computeTimeAtSlotMs config genesisTimeMs slot = .ok start → start.toNat ≤ time →
-      ∀ t, t + 1 = start.toNat → ∀ j, x.lbl j = .tick w → (x.cfg (j + 1)).clock w = some t →
-      RestartsBefore x 0 ΔW j w)
     (upToDate : UpToDate config checks sources time lk.st.view lk.st.state)
     {rootBlock : BeaconBlock preset fork} (known : lk.st.state.blocks[root]? = some rootBlock)
     -- The root is assumed to fit each finalized checkpoint seen since the safe interval starts.
@@ -154,9 +143,8 @@ theorem mem_supportersOf_of_duty_interval_core_direct
   rcases latest_rank_of_voteAt_direct pos delivery hclock hacts relays unforgeable noCut slots
       admitted fits prompt anchored anchorSlot anchorBoundary chain nonzero vote committees
       nextSlotOk slotTimeOk followingTimeOk deadlineOk online (started.trans firstLe)
-      (upBefore slot followingSlot followingTime beginLe slotLt nextSlotOk followingTimeOk)
       (upAt slot followingSlot followingTime beginLe slotLt nextSlotOk followingTimeOk)
-      acts restarts receiverKnown receiverClock boundaryLe restartsAt restartsBefore upToDate
+      acts restarts receiverKnown receiverClock boundaryLe restartsAt upToDate
       honest known
       (fun head headOk => safe deadline firstLe (by omega) v n l deadline head vote.known
         vote.atTime rfl
@@ -233,13 +221,7 @@ private theorem mem_supportersOf_of_duty_epoch_core_direct
     (safe : HonestHeadsCover x 0 ΔW root first time)
     -- The receiver came online by the first time.
     {w : ValidatorIndex} {m t₀ : ℕ} (online : ComesOnlineAt x w m t₀) (started : t₀ ≤ first)
-    -- It is up just before each slot start that follows a slot of the interval.
-    (upBefore : ∀ slot following (start : UInt64), begin ≤ slot → slot < next →
-      addChecked slot 1 = .ok following →
-      computeTimeAtSlotMs config genesisTimeMs following = .ok start →
-      ∃ i t, (x.cfg i).clock w = some t ∧ t + 1 = start.toNat ∧ (x.cfg i).nodes w ≠ none ∧
-        w ∉ (x.cfg i).crashed)
-    -- It is up at each of those slot starts too.
+    -- It is up at each slot start that follows a slot of the interval.
     (upAt : ∀ slot following (start : UInt64), begin ≤ slot → slot < next →
       addChecked slot 1 = .ok following →
       computeTimeAtSlotMs config genesisTimeMs following = .ok start →
@@ -251,11 +233,6 @@ private theorem mem_supportersOf_of_duty_epoch_core_direct
     (receiverClock : (x.cfg (k + 1)).clock w = some time)
     -- It is restarted long enough before its ticks at slot starts up to its reading.
     (restartsAt : RestartsFromSlots x 0 ΔW w time)
-    -- It is also restarted long enough before its ticks just before those slot starts.
-    (restartsBefore : ∀ slot (start : UInt64),
-      computeTimeAtSlotMs config genesisTimeMs slot = .ok start → start.toNat ≤ time →
-      ∀ t, t + 1 = start.toNat → ∀ j, x.lbl j = .tick w → (x.cfg (j + 1)).clock w = some t →
-      RestartsBefore x 0 ΔW j w)
     (upToDate : UpToDate config checks sources time lk.st.view lk.st.state)
     {rootBlock : BeaconBlock preset fork} (known : lk.st.state.blocks[root]? = some rootBlock)
     -- The root is assumed to fit each finalized checkpoint seen since the safe interval starts.
@@ -303,8 +280,8 @@ private theorem mem_supportersOf_of_duty_epoch_core_direct
     HonestCollision x time :=
   mem_supportersOf_of_duty_interval_core_direct pos delivery hclock hacts relays unforgeable noCut
     slots admitted fits prompt anchored anchorSlot anchorBoundary chain nonzero votes beginTimeOk
-    endTimeOk fresh complete safe online started upBefore upAt acts restarts receiverKnown
-    receiverClock restartsAt restartsBefore upToDate known rootFinal honest voterRestarts
+    endTimeOk fresh complete safe online started upAt acts restarts receiverKnown
+    receiverClock restartsAt upToDate known rootFinal honest voterRestarts
     signerRestarts active voterOnline
     voterStarted duty
 
@@ -356,13 +333,7 @@ theorem mem_supportersOf_of_duty_epoch_direct
     (safe : HonestHeadsCover x 0 ΔW root first time)
     -- The receiver came online by the first time.
     {w : ValidatorIndex} {m t₀ : ℕ} (online : ComesOnlineAt x w m t₀) (started : t₀ ≤ first)
-    -- It is up just before each slot start that follows a slot of the interval.
-    (upBefore : ∀ slot following (start : UInt64), begin ≤ slot → slot < next →
-      addChecked slot 1 = .ok following →
-      computeTimeAtSlotMs config genesisTimeMs following = .ok start →
-      ∃ i t, (x.cfg i).clock w = some t ∧ t + 1 = start.toNat ∧ (x.cfg i).nodes w ≠ none ∧
-        w ∉ (x.cfg i).crashed)
-    -- It is up at each of those slot starts too.
+    -- It is up at each slot start that follows a slot of the interval.
     (upAt : ∀ slot following (start : UInt64), begin ≤ slot → slot < next →
       addChecked slot 1 = .ok following →
       computeTimeAtSlotMs config genesisTimeMs following = .ok start →
@@ -374,11 +345,6 @@ theorem mem_supportersOf_of_duty_epoch_direct
     (receiverClock : (x.cfg (k + 1)).clock w = some time)
     -- It is restarted long enough before its ticks at slot starts up to its reading.
     (restartsAt : RestartsFromSlots x 0 ΔW w time)
-    -- It is also restarted long enough before its ticks just before those slot starts.
-    (restartsBefore : ∀ slot (start : UInt64),
-      computeTimeAtSlotMs config genesisTimeMs slot = .ok start → start.toNat ≤ time →
-      ∀ t, t + 1 = start.toNat → ∀ j, x.lbl j = .tick w → (x.cfg (j + 1)).clock w = some t →
-      RestartsBefore x 0 ΔW j w)
     (upToDate : UpToDate config checks sources time lk.st.view lk.st.state)
     {rootBlock : BeaconBlock preset fork} (known : lk.st.state.blocks[root]? = some rootBlock)
     -- The root is assumed to fit each finalized checkpoint seen since the safe interval starts.
@@ -427,8 +393,8 @@ theorem mem_supportersOf_of_duty_epoch_direct
   mem_supportersOf_of_duty_epoch_core_direct pos delivery hclock hacts relays unforgeable noCut
     slots admitted fits prompt anchored anchorSlot anchorBoundary (finalized_prefix_of_chain_direct
     x anchored sound slots anchorSlot chain inHorizon) nonzero votes beginOk nextOk beginTimeOk
-    endTimeOk fresh complete safe online started upBefore upAt acts restarts receiverKnown
-    receiverClock restartsAt restartsBefore upToDate known rootFinal honest voterRestarts
+    endTimeOk fresh complete safe online started upAt acts restarts receiverKnown
+    receiverClock restartsAt upToDate known rootFinal honest voterRestarts
     signerRestarts active voterOnline
     voterStarted duty
 
@@ -477,13 +443,7 @@ theorem mem_supportersOf_of_duty_epoch_or_accountable_direct
     (safe : HonestHeadsCover x 0 ΔW root first time)
     -- The receiver came online by the first time.
     {w : ValidatorIndex} {m t₀ : ℕ} (online : ComesOnlineAt x w m t₀) (started : t₀ ≤ first)
-    -- It is up just before each slot start that follows a slot of the interval.
-    (upBefore : ∀ slot following (start : UInt64), begin ≤ slot → slot < next →
-      addChecked slot 1 = .ok following →
-      computeTimeAtSlotMs config genesisTimeMs following = .ok start →
-      ∃ i t, (x.cfg i).clock w = some t ∧ t + 1 = start.toNat ∧ (x.cfg i).nodes w ≠ none ∧
-        w ∉ (x.cfg i).crashed)
-    -- It is up at each of those slot starts too.
+    -- It is up at each slot start that follows a slot of the interval.
     (upAt : ∀ slot following (start : UInt64), begin ≤ slot → slot < next →
       addChecked slot 1 = .ok following →
       computeTimeAtSlotMs config genesisTimeMs following = .ok start →
@@ -495,11 +455,6 @@ theorem mem_supportersOf_of_duty_epoch_or_accountable_direct
     (receiverClock : (x.cfg (k + 1)).clock w = some time)
     -- It is restarted long enough before its ticks at slot starts up to its reading.
     (restartsAt : RestartsFromSlots x 0 ΔW w time)
-    -- It is also restarted long enough before its ticks just before those slot starts.
-    (restartsBefore : ∀ slot (start : UInt64),
-      computeTimeAtSlotMs config genesisTimeMs slot = .ok start → start.toNat ≤ time →
-      ∀ t, t + 1 = start.toNat → ∀ j, x.lbl j = .tick w → (x.cfg (j + 1)).clock w = some t →
-      RestartsBefore x 0 ΔW j w)
     (upToDate : UpToDate config checks sources time lk.st.view lk.st.state)
     {rootBlock : BeaconBlock preset fork} (known : lk.st.state.blocks[root]? = some rootBlock)
     -- The root is assumed to fit each finalized checkpoint seen since the safe interval starts.
@@ -556,8 +511,8 @@ theorem mem_supportersOf_of_duty_epoch_or_accountable_direct
     chain | evidence
   · exact .inl (mem_supportersOf_of_duty_epoch_core_direct pos delivery hclock hacts relays
       unforgeable noCut slots admitted fits prompt anchored anchorSlot anchorBoundary chain nonzero
-      votes beginOk nextOk beginTimeOk endTimeOk fresh complete safe online started upBefore upAt
-      acts restarts receiverKnown receiverClock restartsAt restartsBefore upToDate known rootFinal
+      votes beginOk nextOk beginTimeOk endTimeOk fresh complete safe online started upAt
+      acts restarts receiverKnown receiverClock restartsAt upToDate known rootFinal
       honest voterRestarts signerRestarts active voterOnline voterStarted duty)
   · exact .inr evidence
 
@@ -605,11 +560,6 @@ private theorem isAncestor_getHead_of_duty_epoch_core_direct
     (receiverClock : (x.cfg (k + 1)).clock w = some time)
     -- It is restarted long enough before its ticks at slot starts up to its reading.
     (restartsAt : RestartsFromSlots x 0 ΔW w time)
-    -- It is also restarted long enough before its ticks just before those slot starts.
-    (restartsBefore : ∀ slot (start : UInt64),
-      computeTimeAtSlotMs config genesisTimeMs slot = .ok start → start.toNat ≤ time →
-      ∀ t, t + 1 = start.toNat → ∀ j, x.lbl j = .tick w → (x.cfg (j + 1)).clock w = some t →
-      RestartsBefore x 0 ΔW j w)
     (upToDate : UpToDate config checks sources time lk.st.view lk.st.state)
     (known : lk.st.state.blocks[root]? = some block)
     {state : BeaconState preset fork} {nodes : List ForkChoiceNode} {head : ForkChoiceNode}
@@ -627,13 +577,7 @@ private theorem isAncestor_getHead_of_duty_epoch_core_direct
       computeTimeAtSlotMs config genesisTimeMs next = .ok endTime ∧
       first ≤ beginTime.toNat ∧ endTime.toNat ≤ time ∧
       VotesInSlots x begin next ∧
-      -- The receiver is up just before each slot start that follows a slot of the epoch.
-      (∀ slot following (start : UInt64), begin ≤ slot → slot < next →
-        addChecked slot 1 = .ok following →
-        computeTimeAtSlotMs config genesisTimeMs following = .ok start →
-        ∃ i t, (x.cfg i).clock w = some t ∧ t + 1 = start.toNat ∧ (x.cfg i).nodes w ≠ none ∧
-          w ∉ (x.cfg i).crashed) ∧
-      -- It is up at each of those slot starts too.
+      -- The receiver is up at each slot start that follows a slot of the epoch.
       (∀ slot following (start : UInt64), begin ≤ slot → slot < next →
         addChecked slot 1 = .ok following →
         computeTimeAtSlotMs config genesisTimeMs following = .ok start →
@@ -678,7 +622,7 @@ private theorem isAncestor_getHead_of_duty_epoch_core_direct
   simp only [bind_ok_iff] at parentRead
   obtain ⟨parent, parentOk, _⟩ := parentRead
   obtain ⟨epoch, begin, next, beginTime, endTime, beginOk, nextOk, beginTimeOk, endTimeOk,
-    fresh, complete, votes, upBefore, upAt, majority⟩ := margin
+    fresh, complete, votes, upAt, majority⟩ := margin
   -- The receiver's tick is at the real time of its reading, which ends the counted voters' window.
   have clock₀ : (x.cfg k).clock w = some time :=
     ((x.step_at k).clock_eq (by rw [acts]; intro _; simp) (by rw [acts]; simp)).symm.trans
@@ -707,8 +651,8 @@ private theorem isAncestor_getHead_of_duty_epoch_core_direct
     intro v active honest ⟨⟨o, t₁, voterOnline, voterStarted⟩, duty⟩
     rcases mem_supportersOf_of_duty_epoch_core_direct pos delivery hclock hacts relays unforgeable
       noCut slots admitted fits prompt anchored anchorSlot anchorBoundary chain nonzero votes
-      beginOk nextOk beginTimeOk endTimeOk fresh complete safe online started upBefore upAt acts
-      restarts receiverKnown receiverClock restartsAt restartsBefore upToDate known
+      beginOk nextOk beginTimeOk endTimeOk fresh complete safe online started upAt acts
+      restarts receiverKnown receiverClock restartsAt upToDate known
       (fun j lj tj le knownJ _ _ _ => Or.inl (rootFinal j le lj knownJ)) (honestAt v honest)
       -- The voter is in the moved count, so it restarted long before its votes and signings.
       (voterRestarts_of_upHonest x hclock hacts firstRoom honest)
@@ -803,11 +747,6 @@ theorem isAncestor_getHead_of_duty_epoch_direct
     (receiverClock : (x.cfg (k + 1)).clock w = some time)
     -- It is restarted long enough before its ticks at slot starts up to its reading.
     (restartsAt : RestartsFromSlots x 0 ΔW w time)
-    -- It is also restarted long enough before its ticks just before those slot starts.
-    (restartsBefore : ∀ slot (start : UInt64),
-      computeTimeAtSlotMs config genesisTimeMs slot = .ok start → start.toNat ≤ time →
-      ∀ t, t + 1 = start.toNat → ∀ j, x.lbl j = .tick w → (x.cfg (j + 1)).clock w = some t →
-      RestartsBefore x 0 ΔW j w)
     (upToDate : UpToDate config checks sources time lk.st.view lk.st.state)
     (known : lk.st.state.blocks[root]? = some block)
     {state : BeaconState preset fork} {nodes : List ForkChoiceNode} {head : ForkChoiceNode}
@@ -823,13 +762,7 @@ theorem isAncestor_getHead_of_duty_epoch_direct
       computeTimeAtSlotMs config genesisTimeMs next = .ok endTime ∧
       first ≤ beginTime.toNat ∧ endTime.toNat ≤ time ∧
       VotesInSlots x begin next ∧
-      -- The receiver is up just before each slot start that follows a slot of the epoch.
-      (∀ slot following (start : UInt64), begin ≤ slot → slot < next →
-        addChecked slot 1 = .ok following →
-        computeTimeAtSlotMs config genesisTimeMs following = .ok start →
-        ∃ i t, (x.cfg i).clock w = some t ∧ t + 1 = start.toNat ∧ (x.cfg i).nodes w ≠ none ∧
-          w ∉ (x.cfg i).crashed) ∧
-      -- It is up at each of those slot starts too.
+      -- The receiver is up at each slot start that follows a slot of the epoch.
       (∀ slot following (start : UInt64), begin ≤ slot → slot < next →
         addChecked slot 1 = .ok following →
         computeTimeAtSlotMs config genesisTimeMs following = .ok start →
@@ -858,7 +791,7 @@ theorem isAncestor_getHead_of_duty_epoch_direct
     slots admitted fits prompt anchored anchorSlot anchorBoundary
     (finalized_prefix_of_chain_direct x anchored sound slots anchorSlot chain inHorizon) nonzero
     anchorParent safe firstRoom parentSafe online started acts restarts receiverKnown receiverClock
-    restartsAt restartsBefore upToDate known stateOk
+    restartsAt upToDate known stateOk
     (justified_registry_within_limit_direct x anchored sound slots anchorSlot inHorizon room
       receiverKnown receiverClock le_rfl stateOk)
     tree coverage margin headOk
@@ -916,11 +849,6 @@ theorem isAncestor_getHead_of_duty_epoch_or_accountable_direct
     (receiverClock : (x.cfg (k + 1)).clock w = some time)
     -- It is restarted long enough before its ticks at slot starts up to its reading.
     (restartsAt : RestartsFromSlots x 0 ΔW w time)
-    -- It is also restarted long enough before its ticks just before those slot starts.
-    (restartsBefore : ∀ slot (start : UInt64),
-      computeTimeAtSlotMs config genesisTimeMs slot = .ok start → start.toNat ≤ time →
-      ∀ t, t + 1 = start.toNat → ∀ j, x.lbl j = .tick w → (x.cfg (j + 1)).clock w = some t →
-      RestartsBefore x 0 ΔW j w)
     (upToDate : UpToDate config checks sources time lk.st.view lk.st.state)
     (known : lk.st.state.blocks[root]? = some block)
     {state : BeaconState preset fork} {nodes : List ForkChoiceNode} {head : ForkChoiceNode}
@@ -936,13 +864,7 @@ theorem isAncestor_getHead_of_duty_epoch_or_accountable_direct
       computeTimeAtSlotMs config genesisTimeMs next = .ok endTime ∧
       first ≤ beginTime.toNat ∧ endTime.toNat ≤ time ∧
       VotesInSlots x begin next ∧
-      -- The receiver is up just before each slot start that follows a slot of the epoch.
-      (∀ slot following (start : UInt64), begin ≤ slot → slot < next →
-        addChecked slot 1 = .ok following →
-        computeTimeAtSlotMs config genesisTimeMs following = .ok start →
-        ∃ i t, (x.cfg i).clock w = some t ∧ t + 1 = start.toNat ∧ (x.cfg i).nodes w ≠ none ∧
-          w ∉ (x.cfg i).crashed) ∧
-      -- It is up at each of those slot starts too.
+      -- The receiver is up at each slot start that follows a slot of the epoch.
       (∀ slot following (start : UInt64), begin ≤ slot → slot < next →
         addChecked slot 1 = .ok following →
         computeTimeAtSlotMs config genesisTimeMs following = .ok start →
@@ -980,7 +902,7 @@ theorem isAncestor_getHead_of_duty_epoch_or_accountable_direct
       unforgeable noCut slots admitted fits prompt anchored anchorSlot anchorBoundary chain nonzero
       anchorParent safe firstRoom parentSafe online started acts restarts receiverKnown
       receiverClock
-      restartsAt restartsBefore upToDate known stateOk
+      restartsAt upToDate known stateOk
       (justified_registry_within_limit_direct x anchored sound slots anchorSlot inHorizon room
         receiverKnown receiverClock le_rfl stateOk)
       tree coverage margin headOk)

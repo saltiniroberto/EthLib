@@ -399,7 +399,7 @@ theorem honestTargetVotes_signed_of_checked_direct
   obtain ⟨m, mLt, t₀, online⟩ := exists_comesOnlineAt_of_nodes x n u (by simp [callerKnown])
   have onlineLe := le_clock_of_comesOnlineAt online mLt.le callerClock
   obtain ⟨k, lk, rolloverTick, rolloverKnown, rolloverClock, readyK⟩ :=
-    (prompt u first begin beginOk m t₀ online (by omega) bounded).1 rolloverUp
+    prompt u first begin beginOk m t₀ online (by omega) bounded rolloverUp
   obtain ⟨hd, hdOk⟩ := rollover k lk rolloverTick rolloverKnown rolloverClock readyK
   have slotK := slot_at_later_start_direct slots callerKnown rolloverKnown callerClock
     rolloverClock callSlotOk callBeginOk atCall upToDate beginOk rfl readyK

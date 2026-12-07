@@ -89,11 +89,9 @@ def ValidatedDutyVotes
         withTarget.checkpointState attestation.data.target = .ok targetState →
         checkAttestationCommittees targetState attestation = .ok ()
 
-/-- Receivers process messages at and just before slot boundaries up to `last`, when up then.
+/-- Receivers process messages at slot boundaries up to `last`, when up then.
 
 Each is up to date right after a tick of its own where its clock reads a slot start.
-
-Each is also up to date right after a tick of its own where its clock reads just before.
 
 Each is asked only when up at a step with that reading, from the reading where it came online. -/
 def Prompt
@@ -102,19 +100,11 @@ def Prompt
     (last : ℕ) : Prop :=
   ∀ w slot start, computeTimeAtSlotMs config genesisTimeMs slot = .ok start →
     ∀ m t₀, ComesOnlineAt x w m t₀ → t₀ ≤ start.toNat → start.toNat ≤ last →
-    -- At the slot start.
-    ((∃ i, (x.cfg i).clock w = some start.toNat ∧ (x.cfg i).nodes w ≠ none ∧
+    (∃ i, (x.cfg i).clock w = some start.toNat ∧ (x.cfg i).nodes w ≠ none ∧
         w ∉ (x.cfg i).crashed) →
       ∃ k l, x.lbl k = .tick w ∧ (x.cfg (k + 1)).nodes w = some l ∧
         (x.cfg (k + 1)).clock w = some start.toNat ∧
-        UpToDate config checks sources start.toNat l.st.view l.st.state) ∧
-    -- Just before it, unless the validator came online at the slot start.
-    (t₀ < start.toNat →
-      (∃ i t, (x.cfg i).clock w = some t ∧ t + 1 = start.toNat ∧ (x.cfg i).nodes w ≠ none ∧
-        w ∉ (x.cfg i).crashed) →
-      ∃ k l t, x.lbl k = .tick w ∧ (x.cfg (k + 1)).nodes w = some l ∧
-        (x.cfg (k + 1)).clock w = some t ∧ t + 1 = start.toNat ∧
-        UpToDate config checks sources t l.st.view l.st.state)
+        UpToDate config checks sources start.toNat l.st.view l.st.state
 
 /-! ## Honest validators in the states that stores read -/
 

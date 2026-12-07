@@ -807,7 +807,7 @@ theorem rootHeld_of_honest_vote_direct (pre : Run config checks g ⟨fork, ancho
   obtain ⟨o, oLe, t₀, online⟩ := exists_comesOnlineAt_of_nodes x i₀ w upKnown
   have startedLe := le_clock_of_comesOnlineAt online oLe.le upClock
   obtain ⟨r, lr, tickR, knownR, clockR, upToDateR⟩ :=
-    (prompt w slot begin beginOk o t₀ online startedLe within).1 ⟨i₀, upClock, upKnown, upAlive⟩
+    prompt w slot begin beginOk o t₀ online startedLe within ⟨i₀, upClock, upKnown, upAlive⟩
   have restartsR := fromSlots slot begin beginOk atLeast r tickR clockR
   obtain ⟨b, found⟩ := receipt w r tickR restartsR lr knownR clockR upToDateR
   have order : r + 1 ≤ j + 1 := by
