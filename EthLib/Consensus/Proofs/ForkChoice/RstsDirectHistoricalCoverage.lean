@@ -928,4 +928,210 @@ theorem honestHeadsCover_of_signed_justification_direct
     readsSinceOk reads exits late drift dutiesUp
     (fun gloas => absurd gloas (Nat.not_le_of_lt preGloas))
 
+open Framework.RealStsMulticastMultisetLog Classical in
+/-- A historical margin keeps the block on every honest head chain until the horizon.
+
+Early consistency and a kept leaf replace viability, and Byzantine stake stays below two thirds.
+
+So each later justified checkpoint has an honest signer, which is not a premise here.
+
+Each head is that of a store whose validator meets the receiver condition since `since`. -/
+theorem honestHeadsCover_of_byzantine_bound_direct
+    {x : Exec (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs
+      anchor)} {Δ ΔW ΔR : ℕ} (pos : 0 < Δ) (delivery : Delivery x 0 Δ ΔW)
+    (hclock : ClockAtTime x.toObservedRun) (hacts : ActsWithinSkew 0 x.toObservedRun)
+    (relays : RelaysWithin IsBlockOrEnvelope ΔR x) (unforgeable : UnforgeableOnRun x)
+    (noCut : NoCrashDuring x.toObservedRun) (slots : 0 < config.SLOT_DURATION_MS)
+    (minLookahead : 1 ≤ preset.MIN_SEED_LOOKAHEAD.toNat)
+    (maxLookahead : 1 ≤ preset.MAX_SEED_LOOKAHEAD.toNat)
+    (ring : preset.MIN_SEED_LOOKAHEAD.toNat + 3 < preset.EPOCHS_PER_HISTORICAL_VECTOR.toNat)
+    (preGloas : fork < .glamsterdam)
+    {since time : ℕ} (admitted : BlocksAdmitted x 0 (ΔR + Δ) time)
+    (half : 2 * config.CONFIRMATION_BYZANTINE_THRESHOLD.toNat ≤ 100)
+    (votes : ValidatedDutyVotes x time) (fits : DelayFits fork config genesisTimeMs (ΔR + Δ))
+    (prompt : Prompt x time) (windows : AssignmentWindowAgreement x time)
+    (anchored : getForkchoiceStore config anchorState anchorBlock = .ok anchor)
+    (sound : Invariant anchorState) (anchorSlot : anchorBlock.slot = anchorState.slot)
+    (anchorBoundary : isStartSlotAtEpoch preset anchorBlock.slot = .ok true)
+    (anchorGenesis : secondsToMilliseconds anchorState.genesisTime = genesisTimeMs)
+    {u : ValidatorIndex}
+    -- The caller is read right after a tick of its own, after its restarts by the catch-up bound.
+    {n : ℕ} (callerTick : x.lbl n = .tick u) (callerRestarts : RestartsBefore x 0 ΔW n u)
+    {lu : Local _ _ _} (callerKnown : (x.cfg (n + 1)).nodes u = some lu) {tu : ℕ}
+    (callerClock : (x.cfg (n + 1)).clock u = some tu)
+    (callerUpToDate : UpToDate config checks sources tu lu.st.view lu.st.state)
+    {block : BeaconBlock preset fork}
+    -- A voter activated at its vote's target two epochs after the parent is assumed in the window.
+    (newVoters : NewlyActiveVotersInHeadWindow x block.parentRoot tu time)
+    {head root : Root} {source : BeaconState preset fork}
+    {slot first last beforeBlock : Slot} {parent : BeaconBlock preset fork}
+    {parentParticipants : Std.TreeSet ValidatorIndex} {boost maximum : Gwei}
+    (headNode : ∃ node, lu.st.state.getHead config = .ok node ∧ node.root = head)
+    (slotOk : lu.st.state.getCurrentSlot config = .ok slot) {begin : UInt64}
+    (beginOk : computeTimeAtSlotMs config genesisTimeMs slot = .ok begin)
+    (timeEq : tu = begin.toNat)
+    (blockOk : lu.st.state.block root = .ok block)
+    (parentOk : lu.st.state.block block.parentRoot = .ok parent)
+    {checkpoint : Checkpoint}
+    (sourceOk : lu.st.state.checkpointState checkpoint = .ok source)
+    (boostOk : computeProposerScore config source = .ok boost)
+    (firstOk : addChecked parent.slot 1 = .ok first) (lastOk : subChecked slot 1 = .ok last)
+    (beforeOk : subChecked block.slot 1 = .ok beforeBlock)
+    (maximumOk : lu.st.state.computeCommitteeWeightBetweenSlots head source first last =
+      .ok maximum)
+    (parentParticipantsOk : lu.st.state.getCommitteesBetweenSlots head first beforeBlock =
+      .ok parentParticipants)
+    {shift : ℕ} {support discount adversary : Gwei} (registry : source.RegistryWithinLimit)
+    (aligned : EffectiveBalancesAligned source)
+    (increment : preset.EFFECTIVE_BALANCE_INCREMENT.toNat % 100 = 0)
+    (supportOk : lu.st.state.scoreFromTally (lu.st.state.tallyVotes source)
+      ⟨root, .pending⟩ = .ok support)
+    (discountOk : lu.st.state.computeEmptySlotSupportDiscount config head source root =
+      .ok discount)
+    (adversaryOk : lu.st.state.getAdversarialWeight config head source root = .ok adversary)
+    (margin : maximum.toNat + boost.toNat + 2 * adversary.toNat + shift <
+      discount.toNat + 2 * support.toNat)
+    (callerTime : tu ≤ time)
+    (sourceReads : SourceWindowReadsAbove x block.parentRoot parent u (n + 1) time source)
+    -- The windows start at the start of the slot after the parent's.
+    {firstTime : UInt64}
+    (firstTimeOk : computeTimeAtSlotMs config genesisTimeMs first = .ok firstTime)
+    -- The parent's slot starts at or after `since`, the time from which the covers read receivers.
+    {parentTime : UInt64}
+    (parentTimeOk : computeTimeAtSlotMs config genesisTimeMs parent.slot = .ok parentTime)
+    (sinceParent : since ≤ parentTime.toNat)
+    -- The honest sets start `ΔW` before a time `lo` at or before the windows' start and `since`.
+    {lo : ℕ} (loFirst : lo ≤ firstTime.toNat) (loSince : lo ≤ since) (loRoom : ΔW ≤ lo)
+    {finish : Slot}
+    -- The reserve is read up to the slot before the current slot of an honest reference store.
+    --
+    -- It reads the validators up and honest from the windows' start to the time.
+    --
+    -- They are up at each slot start after `since`, up to the time.
+    (reserve : SourceWindowReserve (J := {v | v ∈ UpHonest x (lo - ΔW) time ∧
+      UpAtSlotStarts x v since time}) (config := config) lu.st.state head source first finish)
+    -- A reference store read at or after the time bounds each receiver's window.
+    {r : ValidatorIndex} {mr : ℕ} {lr : Local _ _ _} {tr : ℕ}
+    (referenceKnown : (x.cfg mr).nodes r = some lr) (referenceClock : (x.cfg mr).clock r = some tr)
+    (referenceTime : time ≤ tr)
+    (referenceUpToDate : UpToDate config checks sources tr lr.st.view lr.st.state)
+    {referenceSlot : Slot}
+    (referenceSlotOk : lr.st.state.getCurrentSlot config = .ok referenceSlot)
+    (finishOk : subChecked referenceSlot 1 = .ok finish)
+    {horizon : Epoch}
+    (bounded : HonestStoreEpochsBounded x horizon time)
+    (roots : HeldBlockStateRootsNonzero x time)
+    (unslashed : HonestCountedStatesUnslashed x time)
+    (ceiling : CheckpointStakeCeiling x (2 * 10 ^ 17) time)
+    (scoreFits : config.ProposerScoreFits preset (2 * 10 ^ 17))
+    (parameters : DirectSafety.Parameters preset) {g : ForkedBeaconState preset}
+    (genesis : Genesis config checks g) (pre : Run config checks g ⟨fork, anchorState⟩)
+    (heldEarly : HeldStatesBeforeUpgrade x time)
+    (enough : HeldRunStakeFloor x pre horizon time)
+    (terminal : HeldTerminalStakeFloor x horizon time)
+    (headDescends : lu.st.state.isAncestor ⟨head, .pending⟩ ⟨root, .pending⟩ = .ok true)
+    {historical : Root} {callerEpoch historicalEpoch : Epoch} {epochStart : Slot}
+    {epochStartTime : UInt64}
+    (historicalBelow : lu.st.state.isAncestor ⟨block.parentRoot, .pending⟩
+      ⟨historical, .pending⟩ = .ok true)
+    (callerEpochOk : lu.st.state.getCurrentStoreEpoch config = .ok callerEpoch)
+    (historicalEpochOk : lu.st.state.getBlockEpoch historical = .ok historicalEpoch)
+    (near : callerEpoch.toNat ≤ historicalEpoch.toNat + 1)
+    (epochStartOk : computeStartSlotAtEpoch preset callerEpoch = .ok epochStart)
+    (epochStartTimeOk : computeTimeAtSlotMs config genesisTimeMs epochStart = .ok epochStartTime)
+    (loEpoch : lo ≤ epochStartTime.toNat)
+    (historyCovers : HonestHeadsCover x 0 ΔW historical since epochStartTime.toNat tu)
+    -- The caller came online by its epoch's start, and is up at each later slot start.
+    {o t₀ : ℕ} (callerOnline : ComesOnlineAt x u o t₀) (callerStarted : t₀ ≤ epochStartTime.toNat)
+    (callerUp : UpAtSlotStarts x u epochStartTime.toNat tu)
+    -- It is restarted long enough before its ticks at those slot starts.
+    (callerRestartsAt : RestartsFromSlots x 0 ΔW u epochStartTime.toNat tu)
+    (absent : AnchorParentAbsent x time)
+    (parentCovers : HonestHeadsCover x 0 ΔW block.parentRoot since tu (time + 1))
+    (fit : config.CommitteeWindowsFit preset)
+    -- Justified checkpoints of the call's epoch or before are comparable with the root.
+    (consistent : EarlyJustifiedConsistent x 0 ΔW root callerEpoch since tu time)
+    -- The root keeps a viable leaf when it strictly descends from the justified block.
+    (leaf : RootKeepsViableLeaf x 0 ΔW root since tu time)
+    -- The Byzantine bound's window starts `ΔW` before `signLo`, at most the anchor's slot start.
+    {anchorTime : UInt64}
+    (anchorTimeOk : computeTimeAtSlotMs config genesisTimeMs anchorBlock.slot = .ok anchorTime)
+    {signLo : ℕ} (signLoAnchor : signLo ≤ anchorTime.toNat) (signLoSince : signLo ≤ since)
+    (signRoom : ΔW ≤ signLo)
+    -- The anchor's latest header must be the anchor block's, with a zero state root.
+    (anchorHeader : anchorState.latestBlockHeader.slot = anchorBlock.slot ∧
+      anchorState.latestBlockHeader.proposerIndex = anchorBlock.proposerIndex ∧
+      anchorState.latestBlockHeader.parentRoot = anchorBlock.parentRoot ∧
+      SszType.hashTreeRoot anchorBlock.body = .ok anchorState.latestBlockHeader.bodyRoot)
+    (anchorZero : anchorState.latestBlockHeader.stateRoot = Vector.replicate 32 0)
+    (delay : preset.InclusionDelayPositive)
+    -- Byzantine stake is below two thirds in each state counting later votes.
+    --
+    -- The Byzantine validators are those not up and honest from `ΔW` before `signLo` to the time.
+    --
+    -- With them are those up and honest that are not up at a slot start after `since`.
+    (byzantine : ByzantineCountedStake x callerEpoch (signLo - ΔW) since tu time)
+    -- An assumption here: near receivers justified by the caller's epoch read the source.
+    --
+    -- The reads take the receivers since the deadline of the parent's slot.
+    {readsSince : ℕ}
+    (readsSinceOk : IsAttestationDeadline fork config genesisTimeMs parent.slot readsSince)
+    (reads : NearJustifiedReadsSource x ΔW block.parentRoot parent u readsSince (n + 1) time
+      checkpoint callerEpoch)
+    -- The exits of each receiver within two epochs of the parent are assumed.
+    (exits : ReceiverWindowExitsNear x ΔW (computeEpochAtSlot preset parent.slot) source first
+      since tu time)
+    (late : LateDutyMajority x ΔW (computeEpochAtSlot preset parent.slot) lo since tu time)
+    -- The drift bound and the duties read the honest set that ends at the time.
+    (drift : WindowMarginDriftNear x block.parentRoot parent u (n + 1) (lo - ΔW) since time time
+      checkpoint source shift)
+    (dutiesUp : ∀ v ∈ UpHonest x (lo - ΔW) time,
+      UpAtSlotStarts x v since time → ∀ s committeeIndex, slot ≤ s → s ≤ finish →
+      assignment.committee v s = some committeeIndex →
+      ∀ deadline, IsAttestationDeadline fork config genesisTimeMs s deadline →
+        ∃ i, (x.cfg i).clock v = some deadline ∧ (x.cfg i).nodes v ≠ none ∧
+          v ∉ (x.cfg i).crashed) :
+    HonestHeadsCover x 0 ΔW root since tu (time + 1) ∨
+      HonestCollision x time ∨
+      HistoricalDirectSafetyEvidence x pre time := by
+  -- The anchor state is held at the caller, so the caller's epoch is not before the anchor's.
+  have forward := (forwardReachable_direct x
+    (fun _ => Store.ForwardReachable.anchor anchored) (n + 1) u lu callerKnown).1
+  obtain ⟨anchorRoot, -, anchorHeld⟩ := forward.reachable.anchor_known
+  obtain ⟨anchorKept, stateHeld, isAnchor, -⟩ :=
+    forward.reachable.blockStatesFromParents anchorHeld
+  rw [isAnchor rfl] at stateHeld
+  have afterAnchor := forward.blockState_epoch_le_current slots
+    (UInt64.le_of_eq anchorSlot) callerEpochOk anchorRoot anchorState stateHeld
+  -- The anchor block is at or before the caller's root, so its slot starts by the call.
+  have anchorOrdered : anchorTime.toNat ≤ time := by
+    have rootFound := Store.block_ok_iff.mp blockOk
+    have anchorLe := forward.reachable.anchorSlot_le (UInt64.le_of_eq anchorSlot) rootFound
+    obtain ⟨current, currentOk, blocksLe, -⟩ :=
+      forward.slots_le_current slots (UInt64.le_of_eq anchorSlot)
+    obtain rfl := Except.ok.inj (slotOk.symm.trans currentOk)
+    obtain ⟨anchorTime', anchorTimeOk', -, anchorLeBegin⟩ := exists_timeAtSlotMs_of_le
+      (UInt64.le_trans anchorLe (blocksLe root block rootFound)) beginOk
+    rw [anchorTimeOk, Except.ok.injEq] at anchorTimeOk'
+    subst anchorTime'
+    have := UInt64.le_iff_toNat_le.mp anchorLeBegin
+    omega
+  -- Each later justified checkpoint has an honest signer, from the Byzantine bound.
+  exact honestHeadsCover_of_signed_justification_direct pos delivery hclock hacts relays
+    unforgeable noCut slots minLookahead maxLookahead ring preGloas admitted half votes fits
+    prompt windows anchored sound anchorSlot anchorBoundary anchorGenesis callerTick
+    callerRestarts callerKnown callerClock callerUpToDate newVoters headNode slotOk beginOk
+    timeEq blockOk parentOk sourceOk boostOk firstOk lastOk beforeOk maximumOk
+    parentParticipantsOk registry aligned increment supportOk discountOk adversaryOk margin
+    callerTime sourceReads firstTimeOk parentTimeOk sinceParent loFirst loSince loRoom reserve
+    referenceKnown referenceClock referenceTime referenceUpToDate referenceSlotOk finishOk
+    bounded roots unslashed ceiling scoreFits parameters genesis pre heldEarly enough terminal
+    headDescends historicalBelow callerEpochOk historicalEpochOk near epochStartOk
+    epochStartTimeOk loEpoch historyCovers callerOnline callerStarted callerUp callerRestartsAt
+    absent parentCovers fit consistent leaf anchorTimeOk signLoAnchor signLoSince signRoom
+    (justifiedHonestlySigned_direct x hclock hacts anchored anchorSlot anchorHeader anchorZero
+      slots parameters delay genesis pre roots absent heldEarly bounded enough terminal
+      afterAnchor (by omega) byzantine)
+    readsSinceOk reads exits late drift dutiesUp
+
 end EthLib.Consensus.Models.Network.Direct
