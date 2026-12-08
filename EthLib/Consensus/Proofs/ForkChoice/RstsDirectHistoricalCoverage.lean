@@ -188,7 +188,7 @@ theorem honestHeadsCover_of_viableAt_direct
     (exits : ReceiverWindowExitsNearWith x ΔW (computeEpochAtSlot preset parent.slot) source
       first since tu time exitAllowance)
     (late : LateDutyMajority x ΔW (computeEpochAtSlot preset parent.slot) lo since tu time)
-    -- The drift bound and the duties read the honest set up to the window's end.
+    -- The drift bound and the duties read the honest set that ends at `windowLast`.
     (drift : WindowMarginDriftNear x block.parentRoot parent u (n + 1) (lo - ΔW) since windowLast
       time checkpoint source shift)
     (dutiesUp : ∀ v ∈ UpHonest x (lo - ΔW) windowLast,
@@ -662,7 +662,7 @@ theorem honestHeadsCover_of_historical_anchor_direct
     (exits : ReceiverWindowExitsNear x ΔW (computeEpochAtSlot preset parent.slot) source first
       since tu time)
     (late : LateDutyMajority x ΔW (computeEpochAtSlot preset parent.slot) lo since tu time)
-    -- The drift bound and the duties read the honest set up to the time.
+    -- The drift bound and the duties read the honest set that ends at the time.
     (drift : WindowMarginDriftNear x block.parentRoot parent u (n + 1) (lo - ΔW) since time time
       checkpoint source shift)
     (dutiesUp : ∀ v ∈ UpHonest x (lo - ΔW) time,
@@ -862,7 +862,7 @@ theorem honestHeadsCover_of_signed_justification_direct
     (exits : ReceiverWindowExitsNear x ΔW (computeEpochAtSlot preset parent.slot) source first
       since tu time)
     (late : LateDutyMajority x ΔW (computeEpochAtSlot preset parent.slot) lo since tu time)
-    -- The drift bound and the duties read the honest set up to the time.
+    -- The drift bound and the duties read the honest set that ends at the time.
     (drift : WindowMarginDriftNear x block.parentRoot parent u (n + 1) (lo - ΔW) since time time
       checkpoint source shift)
     (dutiesUp : ∀ v ∈ UpHonest x (lo - ΔW) time,
