@@ -102,6 +102,8 @@ refinement = [
   # Runs of honest validators that meet the premises of the end results on rsts runs.
   "EthLib.Consensus.Proofs.ForkChoice.RstsDirectWitness",
   "EthLib.Consensus.Proofs.ForkChoice.RstsDirectWitnessRuns",
+  # The runs of honest validators that run the fast confirmation rule, read as fork choice runs.
+  "EthLib.Consensus.Proofs.ForkChoice.RstsDirectProjection",
   # The justification and finality of the state transition against Casper FFG and the stake.
   "EthLib.Consensus.Proofs.Transition.FfgFinality",
   "EthLib.Consensus.Proofs.Transition.FfgFinalityChain",
