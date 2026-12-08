@@ -27,7 +27,7 @@ The premises are those of the end results stated directly on runs of the rsts fr
 
 In each run one honest validator acts, and no other validator is ever up.
 
-The validator comes online at time zero, and its clock moves on before it acts.
+The validator comes online at time zero, and acts at the readings its duties name.
 -/
 
 @[expose] public section
@@ -166,64 +166,62 @@ private theorem computeTimeAtSlotMs_ne_zero {genesisTimeMs : UInt64}
   have sum := (addChecked_ok_iff.mp summed).2
   omega
 
-/-- Honest validators that vote have a run of the rsts framework that meets the premises on runs.
-
-In it one honest validator comes online at time zero, then votes at the deadline of slot zero.
-
-Every other validator is corrupted from the start. The validator's duty is asked, and done.
-
-It is witnessed for every delay, and for every delay after a restart up to the deadline. -/
-theorem exists_votes_execution_direct {anchorState : BeaconState preset fork}
+/-- The anchor store's clock is at genesis, in slot zero, and up to date there with an empty view.
+-/
+private theorem anchor_stores {anchorState : BeaconState preset fork}
     {anchorBlock : BeaconBlock preset fork} {store : Store preset fork}
-    -- The store starts from an anchor.
     (anchored : getForkchoiceStore config anchorState anchorBlock = .ok store)
-    -- The block and the state of the anchor sit at slot zero.
+    (stateZero : anchorState.slot = 0) (slots : 0 < config.SLOT_DURATION_MS) :
+    store.timeMs = store.genesisTimeMs ∧ store.getCurrentSlot config = .ok 0 ∧
+      IsSlotStart config store.genesisTimeMs 0 store.genesisTimeMs.toNat ∧
+      UpToDate config .acceptAll sources store.genesisTimeMs.toNat ∅ store := by
+  -- The anchor sits at slot zero, so the clock of the store starts at genesis.
+  have clock : store.timeMs = store.genesisTimeMs := by
+    have timeOk := (getForkchoiceStore_timeMs anchored).2
+    have bounded := UInt64.toNat_lt store.genesisTimeMs
+    simp [stateZero, computeTimeAtSlotMs, Uint64.mulChecked, Uint64.addChecked, bind,
+      Except.bind, bounded] at timeOk
+    exact timeOk.symm
+  have startSlot : store.getCurrentSlot config = .ok 0 :=
+    stateZero ▸ getCurrentSlot_getForkchoiceStore slots anchored
+  refine ⟨clock, startSlot, ⟨store.genesisTimeMs, ?_, rfl⟩, by rw [clock], fun after handles => ?_⟩
+  · have bounded := UInt64.toNat_lt store.genesisTimeMs
+    simp [computeTimeAtSlotMs, Uint64.mulChecked, Uint64.addChecked, bind, Except.bind, bounded]
+  · cases handles with
+    | tick _ _ ticks =>
+      rw [Nat.toUInt64_eq, UInt64.ofNat_toNat, ← clock, onTick_timeMs startSlot] at ticks
+      exact (Except.ok.inj ticks).symm
+    | _ => simp_all
+
+/-- The stores of a validator that votes at the deadline of slot zero, from the anchor store.
+
+It ticks its store to the deadline, and its vote there passes the committee check. -/
+private theorem vote_stores {anchorState : BeaconState preset fork}
+    {anchorBlock : BeaconBlock preset fork} {store : Store preset fork}
+    (anchored : getForkchoiceStore config anchorState anchorBlock = .ok store)
     (stateZero : anchorState.slot = 0) (blockZero : anchorBlock.slot = 0)
-    -- The fork is before Electra.
     (before : fork < .pectra)
-    -- The anchor block does not name its own root as its parent.
     (parent : ∀ root, SszType.hashTreeRoot anchorBlock = .ok root → anchorBlock.parentRoot ≠ root)
     {committee : Array ValidatorIndex}
-    -- The committee is the first committee of slot zero, in the anchor state.
     (committeeOk : getBeaconCommittee anchorState 0 0 = .ok committee) {v : ValidatorIndex}
-    -- The validator `v` holds the first seat of that committee.
-    --
-    -- That committee fits in the bits of an attestation.
     (first : committee[0]? = some v) (small : committee.size ≤ maxAttesters preset fork)
     (slots : 0 < config.SLOT_DURATION_MS) {due : UInt64}
-    -- The attestation deadline of slot zero falls inside the slot.
     (dueOk : getAttestationDueMs config fork = .ok due) (inSlot : due < config.SLOT_DURATION_MS)
-    -- That deadline fits in 64 bits.
-    (fits : store.genesisTimeMs.toNat + due.toNat < 2 ^ 64)
-    -- Genesis is after time zero, when the validator comes online.
-    (genesisLater : 0 < store.genesisTimeMs.toNat)
-    -- The delay after a restart is at most the deadline.
-    {Δ ΔW : ℕ} (room : ΔW ≤ store.genesisTimeMs.toNat + due.toNat) :
-    ∃ x : Exec (honestNode config .acceptAll sources anchorState anchorBlock
-        (Assignment.single v 0 0) store.genesisTimeMs store),
-      -- Every validator but `v` is corrupted from the start.
-      (∀ k, (x.cfg k).adv = Finset.univ.erase v) ∧
-      -- The run meets the delivery, one shared clock and no crash during a reaction.
-      Delivery x 0 Δ ΔW ∧ ClockAtTime x.toObservedRun ∧ ActsWithinSkew 0 x.toObservedRun ∧
-      NoCrashDuring x.toObservedRun ∧
-      -- No statement of an honest validator is forged, and every held block is admitted.
-      UnforgeableOnRun x ∧ (∀ D last, BlocksAdmitted x 0 D last) ∧
-      -- The validator does its duty to vote, its vote passes the committee check.
-      Votes 0 x ∧ VotesInSlots x 0 1 ∧
-      -- The validator is up to date at each slot start up to the deadline.
-      Prompt x (store.genesisTimeMs.toNat + due.toNat) ∧
-      ValidatedDutyVotes x (store.genesisTimeMs.toNat + due.toNat) ∧
-      -- The duty is asked: the validator comes online a delay after a restart before the deadline.
-      (∃ o t₀, ComesOnlineAt x v o t₀ ∧ t₀ + ΔW ≤ store.genesisTimeMs.toNat + due.toNat) ∧
-      -- The validator is up at a step where its clock reads the deadline.
-      (∃ i, (x.cfg i).clock v = some (store.genesisTimeMs.toNat + due.toNat) ∧
-        (x.cfg i).nodes v ≠ none ∧ v ∉ (x.cfg i).crashed) ∧
-      -- The validator votes at the deadline, a delay after its restart.
-      (∃ n l attestation indexed, VoteAt x v 0 0 (store.genesisTimeMs.toNat + due.toNat) n l
-        attestation indexed ∧ RestartsBefore x 0 ΔW n v) ∧
-      -- The stores stay reachable.
-      ∀ k l, (x.cfg k).nodes v = some l →
-        Store.Reachable config anchorState anchorBlock l.st.state := by
+    (fits : store.genesisTimeMs.toNat + due.toNat < 2 ^ 64) :
+    ∃ (ticked : Store preset fork) (attestation : Attestation preset fork)
+      (indexed : IndexedAttestation preset fork),
+      ticked.genesisTimeMs = store.genesisTimeMs ∧
+      UpToDate config .acceptAll sources (store.genesisTimeMs.toNat + due.toNat) ∅ ticked ∧
+      HonestVoteData config .acceptAll ticked 0 0 attestation.data ∧
+      ReadsAttestation config .acceptAll ticked attestation indexed ∧
+      indexed.attestingIndices.data.toList = [v] ∧
+      Handles config .acceptAll sources (store.genesisTimeMs.toNat + due.toNat) ∅ store ticked ∧
+      HonestSends config .acceptAll sources anchorState anchorBlock (Assignment.single v 0 0)
+        store.genesisTimeMs v (store.genesisTimeMs.toNat + due.toNat) ∅ ticked
+        (.attestation attestation) ∧
+      VoteCommittees (config := config) (checks := .acceptAll) ticked attestation ∧
+      IsAttestationDeadline fork config store.genesisTimeMs 0
+        (store.genesisTimeMs.toNat + due.toNat) := by
   obtain ⟨anchorRoot, blockRooted, checkpoints⟩ := getForkchoiceStore_checkpointStates anchored
   have stored : store.checkpointStates[(⟨getCurrentEpoch anchorState, anchorRoot⟩ : Checkpoint)]? =
       some anchorState := by
@@ -337,12 +335,6 @@ theorem exists_votes_execution_direct {anchorState : BeaconState preset fork}
     subst stateOk
     exact checkAttestationCommittees_firstCommittee before committeeOk rfl rfl
       (by simp [attestation, data, getCurrentEpoch, stateZero]) (by simp [attestation])
-  -- The run sets the clock, starts the voter, sets the clock to the deadline, ticks, votes.
-  have notMem : v ∉ (Finset.univ.erase v : Finset ValidatorIndex) := Finset.notMem_erase v _
-  have honest : ∀ u, u ∉ (Finset.univ.erase v : Finset ValidatorIndex) → u = v := by
-    intro u outside
-    by_contra other
-    exact outside (Finset.mem_erase.mpr ⟨other, Finset.mem_univ u⟩)
   have moves : Handles config .acceptAll sources deadline ∅ store ticked :=
     .tick (by rw [clock]; omega) fits onTicked
   have sends : HonestSends config .acceptAll sources anchorState anchorBlock
@@ -352,27 +344,140 @@ theorem exists_votes_execution_direct {anchorState : BeaconState preset fork}
     refine .inr ?_
     rw [statementData x mem]
     simpa using maySign
-  have later : 0 < deadline := by omega
-  let x := upRun (honestForkChoice config .acceptAll sources anchorState anchorBlock
-    (Assignment.single v 0 0) store.genesisTimeMs) (fun _ => store) (Finset.univ.erase v) v
-    0 deadline ticked (.attestation attestation) notMem later moves sends
-  have f := fun n => upCfg_fields (P := honestForkChoice config .acceptAll sources anchorState
+  exact ⟨ticked, attestation, indexed, rfl, upToDate, honestData, reads, single, moves, sends,
+    committees, deadlineOk⟩
+
+/-- With the deadline inside its slot, slot zero's start is the only slot start up to the deadline.
+-/
+private theorem only_slot_zero {genesis due : UInt64}
+    (inSlot : due < config.SLOT_DURATION_MS) (slot : Slot) (start : UInt64)
+    (hs : computeTimeAtSlotMs config genesis slot = .ok start)
+    (le : start.toNat ≤ genesis.toNat + due.toNat) : start.toNat = genesis.toNat := by
+  have hd : due.toNat < config.SLOT_DURATION_MS.toNat := UInt64.lt_iff_toNat_lt.mp inSlot
+  by_cases hm : slot.toNat * config.SLOT_DURATION_MS.toNat < 18446744073709551616
+  · have hmul : (slot * config.SLOT_DURATION_MS).toNat =
+        slot.toNat * config.SLOT_DURATION_MS.toNat := by
+      rw [UInt64.toNat_mul]
+      exact Nat.mod_eq_of_lt hm
+    by_cases ha :
+        genesis.toNat + slot.toNat * config.SLOT_DURATION_MS.toNat % 18446744073709551616 <
+          18446744073709551616
+    · simp [computeTimeAtSlotMs, Uint64.mulChecked, Uint64.addChecked, bind, Except.bind, hm, ha]
+        at hs
+      subst hs
+      have hadd : (genesis + slot * config.SLOT_DURATION_MS).toNat =
+          genesis.toNat + slot.toNat * config.SLOT_DURATION_MS.toNat := by
+        rw [Nat.mod_eq_of_lt hm] at ha
+        rw [UInt64.toNat_add, hmul]
+        exact Nat.mod_eq_of_lt ha
+      rw [hadd] at le ⊢
+      rcases Nat.eq_zero_or_pos slot.toNat with h0 | hpos
+      · simp [h0]
+      · have := Nat.le_mul_of_pos_left config.SLOT_DURATION_MS.toNat hpos
+        omega
+    · simp [computeTimeAtSlotMs, Uint64.mulChecked, Uint64.addChecked, bind, Except.bind, hm, ha]
+        at hs
+  · simp [computeTimeAtSlotMs, Uint64.mulChecked, bind, Except.bind, hm] at hs
+
+
+/-- Honest validators that vote have a run of the rsts framework that meets the premises on runs.
+
+In it one honest validator comes online at time zero, then votes at the deadline of slot zero.
+
+Every other validator is corrupted from the start. The validator's duty is asked, and done.
+
+It is witnessed for every delay, and for every delay after a restart up to the deadline. -/
+theorem exists_votes_execution_direct {anchorState : BeaconState preset fork}
+    {anchorBlock : BeaconBlock preset fork} {store : Store preset fork}
+    -- The store starts from an anchor.
+    (anchored : getForkchoiceStore config anchorState anchorBlock = .ok store)
+    -- The block and the state of the anchor sit at slot zero.
+    (stateZero : anchorState.slot = 0) (blockZero : anchorBlock.slot = 0)
+    -- The fork is before Electra.
+    (before : fork < .pectra)
+    -- The anchor block does not name its own root as its parent.
+    (parent : ∀ root, SszType.hashTreeRoot anchorBlock = .ok root → anchorBlock.parentRoot ≠ root)
+    {committee : Array ValidatorIndex}
+    -- The committee is the first committee of slot zero, in the anchor state.
+    (committeeOk : getBeaconCommittee anchorState 0 0 = .ok committee) {v : ValidatorIndex}
+    -- The validator `v` holds the first seat of that committee.
+    --
+    -- That committee fits in the bits of an attestation.
+    (first : committee[0]? = some v) (small : committee.size ≤ maxAttesters preset fork)
+    (slots : 0 < config.SLOT_DURATION_MS) {due : UInt64}
+    -- The attestation deadline of slot zero falls inside the slot.
+    (dueOk : getAttestationDueMs config fork = .ok due) (inSlot : due < config.SLOT_DURATION_MS)
+    -- That deadline fits in 64 bits.
+    (fits : store.genesisTimeMs.toNat + due.toNat < 2 ^ 64)
+    -- The delay after a restart is at most the deadline.
+    {Δ ΔW : ℕ} (room : ΔW ≤ store.genesisTimeMs.toNat + due.toNat) :
+    ∃ x : Exec (honestNode config .acceptAll sources anchorState anchorBlock
+        (Assignment.single v 0 0) store.genesisTimeMs store),
+      -- Every validator but `v` is corrupted from the start.
+      (∀ k, (x.cfg k).adv = Finset.univ.erase v) ∧
+      -- The run meets the delivery, one shared clock and no crash during a reaction.
+      Delivery x 0 Δ ΔW ∧ ClockAtTime x.toObservedRun ∧ ActsWithinSkew 0 x.toObservedRun ∧
+      NoCrashDuring x.toObservedRun ∧
+      -- No statement of an honest validator is forged, and every held block is admitted.
+      UnforgeableOnRun x ∧ (∀ D last, BlocksAdmitted x 0 D last) ∧
+      -- The validator does its duty to vote, its vote passes the committee check.
+      Votes 0 x ∧ VotesInSlots x 0 1 ∧
+      -- The validator is up to date at each slot start up to the deadline.
+      Prompt x (store.genesisTimeMs.toNat + due.toNat) ∧
+      ValidatedDutyVotes x (store.genesisTimeMs.toNat + due.toNat) ∧
+      -- The duty is asked: the validator comes online a delay after a restart before the deadline.
+      (∃ o t₀, ComesOnlineAt x v o t₀ ∧ t₀ + ΔW ≤ store.genesisTimeMs.toNat + due.toNat) ∧
+      -- The validator is up at a step where its clock reads the deadline.
+      (∃ i, (x.cfg i).clock v = some (store.genesisTimeMs.toNat + due.toNat) ∧
+        (x.cfg i).nodes v ≠ none ∧ v ∉ (x.cfg i).crashed) ∧
+      -- The validator votes at the deadline, a delay after its restart.
+      (∃ n l attestation indexed, VoteAt x v 0 0 (store.genesisTimeMs.toNat + due.toNat) n l
+        attestation indexed ∧ RestartsBefore x 0 ΔW n v) ∧
+      -- The stores stay reachable.
+      ∀ k l, (x.cfg k).nodes v = some l →
+        Store.Reachable config anchorState anchorBlock l.st.state := by
+  obtain ⟨ticked, attestation, indexed, genesis, upToDateT, honestData, reads, single, moves,
+    sends, committees, deadlineOk⟩ := vote_stores (sources := sources) anchored stateZero
+    blockZero before parent committeeOk first small slots dueOk inSlot fits
+  obtain ⟨-, -, -, upToDate⟩ := anchor_stores (sources := sources) anchored stateZero slots
+  set deadline := store.genesisTimeMs.toNat + due.toNat with deadlineDef
+  have notMem : v ∉ (Finset.univ.erase v : Finset ValidatorIndex) := Finset.notMem_erase v _
+  have honest : ∀ u, u ∉ (Finset.univ.erase v : Finset ValidatorIndex) → u = v := by
+    intro u outside
+    by_contra other
+    exact outside (Finset.mem_erase.mpr ⟨other, Finset.mem_univ u⟩)
+  have later : 0 ≤ store.genesisTimeMs.toNat := Nat.zero_le _
+  have after : store.genesisTimeMs.toNat ≤ deadline := Nat.le_add_right _ _
+  -- The run sets the clock, starts the voter, reaches genesis and ticks there.
+  --
+  -- It then reaches the deadline, ticks its store there, and votes.
+  let x := startRun (honestForkChoice config .acceptAll sources anchorState anchorBlock
+    (Assignment.single v 0 0) store.genesisTimeMs) (fun _ => store) (Finset.univ.erase v) v 0
+    store.genesisTimeMs.toNat deadline store ticked (.attestation attestation) notMem later after
+    (.inr rfl) moves sends
+  have f := fun n => startCfg_fields (P := honestForkChoice config .acceptAll sources anchorState
     anchorBlock (Assignment.single v 0 0) store.genesisTimeMs) (start := fun _ => store)
-    (A := Finset.univ.erase v) (v := v) (t₀ := 0) (d := deadline) (s₁ := ticked)
-    (m := .attestation attestation) n
-  obtain ⟨atTick, atSend, atClock⟩ := upRun_send (P := honestForkChoice config .acceptAll sources
-    anchorState anchorBlock (Assignment.single v 0 0) store.genesisTimeMs) (start := fun _ => store)
-    (hv := notMem) (later := later) (moves := moves) (sends := sends)
-  have known : (x.cfg 4).nodes v = some ⟨⟨ticked, ∅⟩, ⟨ticked, ∅⟩⟩ := by
-    change (upCfg _ _ _ v 0 deadline ticked _ 4).nodes v = _
-    simp [(f 4).2.2.2.2.2.2]
-  have vote : VoteAt x v 0 0 deadline 4 ⟨⟨ticked, ∅⟩, ⟨ticked, ∅⟩⟩ attestation indexed :=
+    (A := Finset.univ.erase v) (v := v) (s₁ := store) (s₂ := ticked)
+    (m := .attestation attestation) later after n
+  obtain ⟨-, -, -, next, nextClock⟩ := startRun_first (P := honestForkChoice config .acceptAll
+    sources anchorState anchorBlock (Assignment.single v 0 0) store.genesisTimeMs)
+    (start := fun _ => store) (A := Finset.univ.erase v) (v := v) (t₀ := 0)
+    (c := store.genesisTimeMs.toNat) (d := deadline) (s₁ := store) (s₂ := ticked)
+    (m := .attestation attestation) (hv := notMem) (later₁ := later) (after₁ := after)
+    (moves₁ := .inr rfl) (moves₂ := moves) (sends₂ := sends)
+  obtain ⟨atTick, atSend, atClock, known⟩ := startRun_send (P := honestForkChoice config .acceptAll
+    sources anchorState anchorBlock (Assignment.single v 0 0) store.genesisTimeMs)
+    (start := fun _ => store) (A := Finset.univ.erase v) (v := v) (t₀ := 0)
+    (c := store.genesisTimeMs.toNat) (d := deadline) (s₁ := store) (s₂ := ticked)
+    (m := .attestation attestation) (hv := notMem) (later₁ := later) (after₁ := after)
+    (moves₁ := .inr rfl) (moves₂ := moves) (sends₂ := sends)
+  have vote : VoteAt x v 0 0 deadline 6 ⟨⟨ticked, ∅⟩, ⟨ticked, ∅⟩⟩ attestation indexed :=
     { tick := atTick
       known := known
       sends := ⟨_, atSend, rfl⟩
       atTime := atClock
-      genesis := rfl
-      upToDate := upToDate
+      genesis := genesis
+      upToDate := upToDateT
       honestData := honestData
       reads := reads
       alone := single }
@@ -391,57 +496,47 @@ theorem exists_votes_execution_direct {anchorState : BeaconState preset fork}
     rw [dued, Except.ok.injEq] at dued'
     subst started' dued'
     exact ⟨rfl, rfl, (Option.some.inj assigned).symm, atTime'.symm⟩
-  refine ⟨x, fun k => (f k).1, upRun_delivery 0 Δ ΔW, upRun_clockAtTime, upRun_actsWithinSkew,
-    upRun_noCrashDuring, ?_, ?_, ?_, ?_, ?_, ?_, ⟨1, 0, upRun_comesOnlineAt, by omega⟩,
-    ⟨4, atClock, by simp [known], by
-      change v ∉ (upCfg _ _ _ v 0 deadline ticked _ 4).crashed
-      simp [(f 4).2.1]⟩,
-    ⟨4, _, attestation, indexed, vote, upRun_restartsBefore (by omega) (.inr rfl)⟩,
+  refine ⟨x, fun k => (f k).1, startRun_delivery 0 Δ ΔW, startRun_clockAtTime,
+    startRun_actsWithinSkew, startRun_noCrashDuring, ?_, ?_, ?_, ?_, ?_, ?_,
+    ⟨1, 0, startRun_comesOnlineAt, by omega⟩,
+    ⟨6, atClock, by rw [show (x.cfg 6).nodes v = _ from known]; simp, by
+      change v ∉ (startCfg _ _ _ v 0 store.genesisTimeMs.toNat deadline _ _ _ 6).crashed
+      simp [(f 6).2.1]⟩,
+    ⟨6, _, attestation, indexed, vote, startRun_restartsBefore (by omega) (.inr rfl)⟩,
     fun k l hl => (reachable_direct x (fun _ => .anchor anchored) k v l hl).1⟩
   · -- The only send is the vote of `v`, whose statements are its own.
     intro i e he s _ hs hne
-    obtain ⟨-, rfl⟩ := upRun_sent_new he
+    obtain ⟨-, rfl⟩ := startRun_sent_new (P := honestForkChoice config .acceptAll sources
+      anchorState anchorBlock (Assignment.single v 0 0) store.genesisTimeMs)
+      (start := fun _ => store) (A := Finset.univ.erase v) (v := v) (s₁ := store) (s₂ := ticked)
+      (m := .attestation attestation) later after he
     rw [show (x.cfg i).adv = Finset.univ.erase v from (f i).1] at hs
     exact absurd (honest _ hs) hne
   · -- No record on the run holds a block.
     intro _ _ u _ n _ lv _ _ hn _ _ _ signedBlock _ _ held
     by_cases same : v = u
     · subst same
-      change (upCfg _ _ _ v 0 deadline ticked _ n).nodes v = _ at hn
-      rw [(f n).2.2.2.2.2.2] at hn
+      rw [show (x.cfg n).nodes v = _ from (f n).2.2.2.2.2.2] at hn
       split_ifs at hn <;> cases hn <;> simp at held
-    · change (upCfg _ _ _ v 0 deadline ticked _ n).nodes u = _ at hn
-      rw [((f n).2.2.2.1 u same).1] at hn
+    · rw [show (x.cfg n).nodes u = none from ((f n).2.2.2.1 u same).1] at hn
       cases hn
   · intro u slot committeeIndex time assigned atDeadline _ _ _ _ _ _
     obtain ⟨rfl, rfl, rfl, rfl⟩ := asked u slot committeeIndex time assigned atDeadline
-    exact ⟨4, _, attestation, indexed, vote⟩
+    exact ⟨6, _, attestation, indexed, vote⟩
   · intro u slot committeeIndex time _ _ assigned atDeadline _ _ _ _ _
     obtain ⟨rfl, rfl, rfl, rfl⟩ := asked u slot committeeIndex time assigned atDeadline
-    exact ⟨4, _, attestation, indexed, vote, committees⟩
-  · -- The only slot start where `v` is up, up to the deadline, is the deadline, after its tick.
-    intro w slot start startOk o t₀' _ _ le ⟨i, hc, hn, _⟩
-    by_cases same : v = w
-    · subst same
-      change (upCfg _ _ _ v 0 deadline ticked _ i).clock v = _ at hc
-      rw [(f i).2.2.2.2.2.1] at hc
-      have nonzero := computeTimeAtSlotMs_ne_zero genesisLater startOk
-      split_ifs at hc with h0 h2
-      · simp only [Option.some.injEq] at hc
-        omega
-      · simp only [Option.some.injEq] at hc
-        refine ⟨3, ⟨⟨ticked, ∅⟩, ⟨ticked, ∅⟩⟩, rfl, known, ?_, ?_⟩
-        · change (upCfg _ _ _ v 0 deadline ticked _ 4).clock v = _
-          simp only [(f 4).2.2.2.2.2.1]
-          simp only [OfNat.ofNat_ne_zero, ↓reduceIte, Nat.reduceLeDiff, Option.some.injEq]
-          omega
-        · have : start.toNat = deadline := by omega
-          rw [this]
-          exact upToDate
-    · exact absurd ((f i).2.2.2.1 w same).1 hn
+    exact ⟨6, _, attestation, indexed, vote, committees⟩
+  · -- The only slot start up to the deadline is genesis, where `v` ticks from the anchor store.
+    intro w slot start startOk o t₀' _ _ le ⟨i, _, hn, _⟩
+    have same : w = v := by
+      by_contra ne
+      exact hn ((f i).2.2.2.1 w (Ne.symm ne)).1
+    subst same
+    rw [only_slot_zero inSlot slot start startOk le]
+    exact ⟨3, ⟨⟨store, ∅⟩, ⟨store, ∅⟩⟩, rfl, next, nextClock, upToDate⟩
   · intro u slot committeeIndex time assigned atDeadline _ _ _ _ _ _
     obtain ⟨rfl, rfl, rfl, rfl⟩ := asked u slot committeeIndex time assigned atDeadline
-    exact ⟨4, _, attestation, indexed, vote, committees⟩
+    exact ⟨6, _, attestation, indexed, vote, committees⟩
 
 /-! ## Runs where an honest validator proposes -/
 
