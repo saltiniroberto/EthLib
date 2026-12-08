@@ -1378,7 +1378,7 @@ private theorem window_reserves_and_weight_direct {J : Set ValidatorIndex}
 open Framework.RealStsMulticastMultisetLog Classical in
 /-- A caller's margin gives a receiver its own source surplus, at any one reserve value.
 
-Its counts and the caller's reserve read the validators up and honest from the window to the time.
+Its counts and the caller's reserve read validators up and honest from the window to `windowLast`.
 
 The caller and the receiver are read right after ticks, up where the counted votes are owed.
 
@@ -1443,14 +1443,17 @@ theorem source_surplus_or_historical_evidence_with_direct
     --
     -- It is at most `since`, the time from which the covers read their receivers.
     {lo : ℕ} (loFirst : lo ≤ firstTime.toNat) (loSince : lo ≤ since) (room : ΔW ≤ lo)
+    -- The honest set ends at `windowLast`, at or after the receiver's reading.
+    {windowLast : ℕ} (windowEnd : time ≤ windowLast)
     {receiverLast : Slot} {exitAllowance : ℕ}
     -- The caller's window reserve and the receiver's exit bound read one reserve value.
     --
-    -- The reserve reads the validators up and honest from the windows' start to the time.
+    -- The reserve reads the validators up and honest from the windows' start to the window's end.
     --
-    -- They are up at each slot start after `since`, up to the time.
+    -- They are up at each slot start after `since`, up to the window's end.
     (reserve : SourceWindowReserveWith
-      (J := {v | v ∈ UpHonest x (lo - ΔW) time ∧ UpAtSlotStarts x v since time}) (config := config)
+      (J := {v | v ∈ UpHonest x (lo - ΔW) windowLast ∧ UpAtSlotStarts x v since windowLast})
+      (config := config)
       lu.st.state head source first receiverLast exitAllowance) {horizon : Epoch}
     (bounded : HonestStoreEpochsBounded x horizon time)
     (roots : HeldBlockStateRootsNonzero x time)
@@ -1520,9 +1523,9 @@ theorem source_surplus_or_historical_evidence_with_direct
     -- Each validator of the honest set came online by the caller's slot start.
     --
     -- It is up where its clock reads the deadline of each of its duties in the receiver's window.
-    (membersOnline : ∀ v ∈ UpHonest x (lo - ΔW) time, UpAtSlotStarts x v since time →
+    (membersOnline : ∀ v ∈ UpHonest x (lo - ΔW) windowLast, UpAtSlotStarts x v since windowLast →
       ∃ o t, ComesOnlineAt x v o t ∧ t ≤ begin.toNat)
-    (dutiesUp : ∀ v ∈ UpHonest x (lo - ΔW) time, UpAtSlotStarts x v since time →
+    (dutiesUp : ∀ v ∈ UpHonest x (lo - ΔW) windowLast, UpAtSlotStarts x v since windowLast →
       ∀ s committeeIndex, slot ≤ s →
       s ≤ receiverLast → assignment.committee v s = some committeeIndex →
       ∀ deadline, IsAttestationDeadline fork config genesisTimeMs s deadline →
@@ -1544,15 +1547,15 @@ theorem source_surplus_or_historical_evidence_with_direct
             if v ∈ ((unslashedActiveBalances source).map (·.1)).toFinset
             then balanceAt source v.toNat else 0)
             {v ∈ lw.st.state.supportersOf source ⟨root, .pending⟩ |
-              v ∈ UpHonest x (lo - ΔW) time ∧ UpAtSlotStarts x v since time} +
+              v ∈ UpHonest x (lo - ΔW) windowLast ∧ UpAtSlotStarts x v since windowLast} +
           Models.stake (fun v =>
             if v ∈ ((unslashedActiveBalances source).map (·.1)).toFinset
             then balanceAt source v.toNat else 0)
             {v ∈ lw.st.state.parentVotersOf source participants block parent |
-              v ∈ UpHonest x (lo - ΔW) time ∧ UpAtSlotStarts x v since time}) ∨
+              v ∈ UpHonest x (lo - ΔW) windowLast ∧ UpAtSlotStarts x v since windowLast}) ∨
       HonestCollision x time ∨ HistoricalDirectSafetyEvidence x pre time := by
   set H : Set ValidatorIndex :=
-    {v | v ∈ UpHonest x (lo - ΔW) time ∧ UpAtSlotStarts x v since time} with hH
+    {v | v ∈ UpHonest x (lo - ΔW) windowLast ∧ UpAtSlotStarts x v since windowLast} with hH
   set callerStore := lu.st.state
   set receiverStore := lw.st.state
   -- The finalized prefixes form one family, or the runs from the anchor give evidence.
@@ -1718,13 +1721,16 @@ theorem source_surplus_or_historical_evidence_with_direct
     rw [callerReal.1]
     exact_mod_cast callerTime
   have receiverStampLe : x.stamp k ≤ time := receiverReal.2
-  have orderedH : lo - ΔW ≤ time := by omega
+  have orderedH : lo - ΔW ≤ windowLast := by omega
   have honestCaller : ∀ v ∈ H, v ∉ (x.cfg (n + 1)).adv := fun v member =>
-    UpHonest.not_adv member.1 orderedH callerStampLe
+    UpHonest.not_adv member.1 orderedH
+      (callerStampLe.trans (by exact_mod_cast windowEnd))
   have honestCallerTick : ∀ v ∈ H, v ∉ (x.cfg n).adv := fun v member =>
-    UpHonest.not_adv member.1 orderedH (callerReal.2.trans (by exact_mod_cast callerTime))
+    UpHonest.not_adv member.1 orderedH
+      (callerReal.2.trans (by exact_mod_cast callerTime.trans windowEnd))
   have honestReceiver : ∀ v ∈ H, v ∉ (x.cfg k).adv := fun v member =>
-    UpHonest.not_adv member.1 orderedH receiverStampLe
+    UpHonest.not_adv member.1 orderedH
+      (receiverStampLe.trans (by exact_mod_cast windowEnd))
   -- The set's start `lo` is at or before the caller's reading, the windows' start.
   have loCaller : lo ≤ tu := by omega
   -- So a member meets the condition at its votes and signings in each window read below.
@@ -1740,7 +1746,7 @@ theorem source_surplus_or_historical_evidence_with_direct
           ReceiverCondition x 0 ΔW v since m t :=
     fun v member s loS n l t data known clock may low high =>
       signerCondition_of_upHonest x hclock hacts room loSince member.1 member.2 n l t data known
-        clock may (loS.trans low) high
+        clock may (loS.trans low) (Nat.lt_of_lt_of_le high windowEnd)
   have equivocatorsOut : ∀ v ∈ callerStore.equivocatingIndices, v ∉ H := fun v member honest =>
     honestCaller v honest (equivocatingIndices_honest_direct x unforgeable noCut slots
       (fun b hb => by simp [Store.getForkchoiceStore_equivocatingIndices anchored] at hb)
@@ -1937,7 +1943,8 @@ theorem source_surplus_or_historical_evidence_with_direct
       (receiverRestartsAt.mono (slot_start_le parentStartOk beginOk parentSlotLe) le_rfl)
       (honestReceiver v honest)
       (fun n s c t l a ix vote low high => voterCondition_of_upHonest x hclock hacts room loSince
-        honest.1 honest.2 n s c t l a ix vote ((loCaller.trans (le_of_eq timeEq)).trans low) high)
+        honest.1 honest.2 n s c t l a ix vote ((loCaller.trans (le_of_eq timeEq)).trans low)
+        (Nat.lt_of_lt_of_le high windowEnd))
       (signsFrom v honest _ (loCaller.trans (le_of_eq timeEq))) active
       (Store.mem_activeMembers.mp inXm).1 memberOnline memberStarted
       (fun s c low high assigned => dutiesUp v honest.1 honest.2 s c low (UInt64.le_trans high

@@ -54,13 +54,13 @@ theorem WindowMarginDriftNear.of_le_direct
     {x : Framework.RealStsMulticastMultisetLog.Exec
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor)}
     {parentRoot : Root} {parent : BeaconBlock preset fork} {u : ValidatorIndex}
-    {call windowFirst windowLast last earlier : ℕ} {checkpoint : Checkpoint}
+    {call windowFirst since windowLast last earlier : ℕ} {checkpoint : Checkpoint}
     {source : BeaconState preset fork} {shift : ℕ}
-    (drift : WindowMarginDriftNear x parentRoot parent u call windowFirst windowLast last
+    (drift : WindowMarginDriftNear x parentRoot parent u call windowFirst since windowLast last
       checkpoint source shift)
     (le : earlier ≤ last) :
-    WindowMarginDriftNear x parentRoot parent u call windowFirst windowLast earlier checkpoint
-      source shift :=
+    WindowMarginDriftNear x parentRoot parent u call windowFirst since windowLast earlier
+      checkpoint source shift :=
   fun tu callClock w k l t head state score sourceScore current epoch first finish maximum
     sourceMaximum tick known clock low high => drift tu callClock w k l t head state score
     sourceScore current epoch first finish maximum sourceMaximum tick known clock low

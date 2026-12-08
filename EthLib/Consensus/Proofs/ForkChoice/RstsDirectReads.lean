@@ -133,7 +133,7 @@ open Classical in
 
 The receiver is read right after a tick, its clock at least the caller's at the call, up to `last`.
 
-The margin counts the supporters and parent voters up and honest throughout the drift's window.
+The margin counts supporters and parent voters up and honest in the window, up at its slot starts.
 
 From Gloas, honest justified states' registries must stay within the limit through `last`. -/
 theorem ancestor_head_of_window_margin_direct
@@ -142,7 +142,7 @@ theorem ancestor_head_of_window_margin_direct
     (anchorStore : getForkchoiceStore config anchorState anchorBlock = .ok anchor)
     (_hclock : Framework.RealStsMulticastMultisetLog.ClockAtTime x.toObservedRun)
     (_hacts : Framework.RealStsMulticastMultisetLog.ActsWithinSkew 0 x.toObservedRun)
-    {ΔW since last n call windowFirst : ℕ} {u : ValidatorIndex} {root : Root}
+    {ΔW since last n call windowFirst windowSince windowLast : ℕ} {u : ValidatorIndex} {root : Root}
     {block parent : BeaconBlock preset fork}
     {caller : ValidatorIndex} {lc : Framework.RealStsMulticastMultisetLog.Local _ _ _}
     (callerKnown : (x.cfg call).nodes caller = some lc) {tc : ℕ}
@@ -169,8 +169,11 @@ theorem ancestor_head_of_window_margin_direct
     (found : lu.st.state.blocks[root]? = some block)
     (later : tc ≤ tu)
     {checkpoint : Checkpoint} {source : BeaconState preset fork} {shift : ℕ}
-    -- The drift's window of honest stakes starts at `windowFirst` and ends at `last`.
-    (drift : WindowMarginDriftNear x block.parentRoot parent caller call windowFirst last last
+    -- The drift's window of honest stakes starts at `windowFirst` and ends at `windowLast`.
+    --
+    -- Its validators are up at each slot start after `windowSince`.
+    (drift : WindowMarginDriftNear x block.parentRoot parent caller call windowFirst windowSince
+      windowLast last
       checkpoint source shift) (_windowOrdered : windowFirst ≤ last)
     {bound : Epoch}
     (reads : NearJustifiedReadsSource x ΔW block.parentRoot parent caller since call last checkpoint
@@ -202,12 +205,12 @@ theorem ancestor_head_of_window_margin_direct
         if v ∈ ((unslashedActiveBalances source).map (·.1)).toFinset
         then balanceAt source v.toNat else 0)
         {v ∈ lu.st.state.supportersOf source ⟨root, .pending⟩ |
-          v ∈ UpHonest x windowFirst last} +
+          v ∈ UpHonest x windowFirst windowLast ∧ UpAtSlotStarts x v windowSince windowLast} +
       Models.stake (fun v =>
         if v ∈ ((unslashedActiveBalances source).map (·.1)).toFinset
         then balanceAt source v.toNat else 0)
         {v ∈ lu.st.state.parentVotersOf source participants block parent |
-          v ∈ UpHonest x windowFirst last}))
+          v ∈ UpHonest x windowFirst windowLast ∧ UpAtSlotStarts x v windowSince windowLast}))
     {score : Gwei} (scoreOk : computeProposerScore config state = .ok score)
     (registries : .glamsterdam ≤ fork → ∀ w k l t, (x.cfg k).nodes w = some l →
       (x.cfg k).clock w = some t → t ≤ last →
@@ -246,9 +249,10 @@ theorem ancestor_head_of_window_margin_direct
     headRead
     parentFound descends slotRead epochRead horizon ordered read firstOk lastOk stateRead scoreOk
     sourceScoreOk maximumOk sourceMaximumOk
-    {v ∈ store.supportersOf source ⟨root, .pending⟩ | v ∈ UpHonest x windowFirst last}
+    {v ∈ store.supportersOf source ⟨root, .pending⟩ |
+      v ∈ UpHonest x windowFirst windowLast ∧ UpAtSlotStarts x v windowSince windowLast}
     {v ∈ store.parentVotersOf source participants block parent |
-      v ∈ UpHonest x windowFirst last}
+      v ∈ UpHonest x windowFirst windowLast ∧ UpAtSlotStarts x v windowSince windowLast}
     (fun _ member => (Finset.mem_filter.mp member).2)
     (fun _ member => (Finset.mem_filter.mp member).2)
   -- The justified state's registry is within the limit: by its type before Gloas.
@@ -257,10 +261,12 @@ theorem ancestor_head_of_window_margin_direct
     · exact registries gloas u (n + 1) lu tu receiverKnown receiverClock time state stateRead
     · exact BeaconState.registryWithinLimit_of_lt (Nat.lt_of_not_le gloas) state
   -- The counts are of the validators up and honest throughout the drift's window.
-  have supportTransport := guarded_supporters_le (J := UpHonest x windowFirst last)
+  have supportTransport := guarded_supporters_le
+    (J := {v | v ∈ UpHonest x windowFirst windowLast ∧ UpAtSlotStarts x v windowSince windowLast})
     (store := store)
     (state := state) (source := source) (node := ⟨root, .pending⟩)
-  have parentTransport := guarded_parentVoters_le (J := UpHonest x windowFirst last)
+  have parentTransport := guarded_parentVoters_le
+    (J := {v | v ∈ UpHonest x windowFirst windowLast ∧ UpAtSlotStarts x v windowSince windowLast})
     (store := store) (source := source) (participants := participants) (block := block)
     (parent := parent) within
   have windowBound := Store.stake_le_computeCommitteeWeightBetweenSlots window maximumOk
@@ -270,14 +276,15 @@ theorem ancestor_head_of_window_margin_direct
       2 * Models.stake (fun v =>
         if v ∈ ((unslashedActiveBalances state).map (·.1)).toFinset
         then balanceAt state v.toNat else 0)
-        {v ∈ store.supportersOf state ⟨root, .pending⟩ | v ∈ UpHonest x windowFirst last} +
+        {v ∈ store.supportersOf state ⟨root, .pending⟩ |
+          v ∈ UpHonest x windowFirst windowLast ∧ UpAtSlotStarts x v windowSince windowLast} +
       Models.stake (fun v =>
         if v ∈ ((unslashedActiveBalances state).map (·.1)).toFinset
         then balanceAt state v.toNat else 0)
         {v ∈ store.parentVotersOf state participants block parent |
-          v ∈ UpHonest x windowFirst last} := by
+          v ∈ UpHonest x windowFirst windowLast ∧ UpAtSlotStarts x v windowSince windowLast} := by
     dsimp only at transported
-    dsimp only [store] at transported supportTransport parentTransport ⊢
+    simp only [store, Set.mem_ofPred_eq] at transported supportTransport parentTransport ⊢
     omega
   have lower := reached.reachable.parentsBelow anchorSlot
     (absent u (n + 1) lu tu receiverKnown receiverClock time)
@@ -296,7 +303,7 @@ theorem ancestor_head_of_window_margin_direct
       rw [← Store.isAncestor_getHead_root headRead]
       exact descends
     obtain ⟨positiveS, bound⟩ := sibling_bound_of_window_margin
-      (J := UpHonest x windowFirst last)
+      (J := {v | v ∈ UpHonest x windowFirst windowLast ∧ UpAtSlotStarts x v windowSince windowLast})
       lower gloas within (nodes := nodes) found parentFound
       (fun c low ne i member => mem_window_of_mem_nodeSupporters_direct membership receiverKnown
         receiverClock later time reached lower gloas headRead parentFound headDescends slotRead
@@ -380,8 +387,9 @@ theorem ancestor_head_of_window_margin_direct
   rw [← pendingHead] at descends
   -- The visited parent makes the head known.
   obtain ⟨headBlock, headKnown, _⟩ := Store.slot_le_of_isAncestor parentFound descends
-  have supportBound := honest_supporters_le_weight (J := UpHonest x windowFirst last) lower
-    within found nodes
+  have supportBound := honest_supporters_le_weight
+    (J := {v | v ∈ UpHonest x windowFirst windowLast ∧ UpAtSlotStarts x v windowSince windowLast})
+    lower within found nodes
   have boostedBound := Models.ForkChoice.weight_withBoost
     (V := Store.voters state) (w := balanceAt state) (G := Store.view lower nodes)
     store.boostedRoot (store.boostScore config) (some root)
@@ -396,10 +404,11 @@ theorem ancestor_head_of_window_margin_direct
     · exact Nat.le_refl _
     · exact Nat.zero_le _
   have supportGuard := guarded
-    {v ∈ store.supportersOf state ⟨root, .pending⟩ | v ∈ UpHonest x windowFirst last}
+    {v ∈ store.supportersOf state ⟨root, .pending⟩ |
+      v ∈ UpHonest x windowFirst windowLast ∧ UpAtSlotStarts x v windowSince windowLast}
   have parentGuard := guarded
     {v ∈ store.parentVotersOf state participants block parent |
-      v ∈ UpHonest x windowFirst last}
+      v ∈ UpHonest x windowFirst windowLast ∧ UpAtSlotStarts x v windowSince windowLast}
   have modelMargin : Models.stake (fun v => balanceAt state v.toNat)
         (Store.activeMembers state members) + store.boostScore config <
       2 * Models.ForkChoice.weight (Store.voters state).insertNone
@@ -407,8 +416,9 @@ theorem ancestor_head_of_window_margin_direct
         ((Store.view lower nodes).withBoost store.boostedRoot) (some root) +
       Models.stake (fun v => balanceAt state v.toNat)
         {v ∈ store.parentVotersOf state participants block parent |
-          v ∈ UpHonest x windowFirst last} := by
-    dsimp only [store] at margin boostBound boostedBound supportGuard parentGuard supportBound ⊢
+          v ∈ UpHonest x windowFirst windowLast ∧ UpAtSlotStarts x v windowSince windowLast} := by
+    simp only [store, Set.mem_ofPred_eq]
+      at margin boostBound boostedBound supportGuard parentGuard supportBound ⊢
     omega
   have ghostEq := Store.getHead_eq_ghost_withBoost lower before stateRead tree headRead
   have ancestry := (Store.filterNodeTree_ancestor (lower := lower) before tree _ viable).1
@@ -428,10 +438,14 @@ theorem ancestor_head_of_window_margin_direct
         (Models.ForkChoice.mem_children.mpr ⟨inView, child⟩) above
         (ghostEq ▸ visited)
       intro sibling member distinct
-      exact sibling_weight_lt_of_window_margin_direct membership receiverKnown receiverClock
+      exact sibling_weight_lt_of_window_margin_direct
+        (J := {v | v ∈ UpHonest x windowFirst windowLast ∧
+          UpAtSlotStarts x v windowSince windowLast})
+        membership receiverKnown receiverClock
         later time reached lower within nodes store.boostedRoot
         (store.boostScore config) headRead found parentFound descends slotRead
-        epochRead horizon firstOk lastOk window shortWindow shortBefore member distinct modelMargin
+        epochRead horizon firstOk lastOk window shortWindow shortBefore member distinct
+        (by convert modelMargin)
   have answer := Store.isAncestor_of_blockTree_ancestor (lower := lower) headKnown
     found result
   obtain ⟨headRoot, status⟩ := head
@@ -471,11 +485,11 @@ theorem windowMarginDriftNear_of_runDriftReserve_direct
     (sourceOk : lu.st.state.checkpointState checkpoint = .ok source)
     (onChain : SourceOnParentChain lu.st.state checkpoint parentRoot parent)
     -- The window of the honest stakes starts at `windowFirst` and ends at `last`.
-    {windowFirst : ℕ} (windowOrdered : windowFirst ≤ last) {shift : ℕ}
+    {windowFirst since : ℕ} (windowOrdered : windowFirst ≤ last) {shift : ℕ}
     (reserve : RunDriftReserve (config := config) (checks := checks)
       (J := UpHonest x windowFirst last) source shift) :
-    WindowMarginDriftNear x parentRoot parent u n windowFirst last last checkpoint source shift ∨
-      HonestCollision x last := by
+    WindowMarginDriftNear x parentRoot parent u n windowFirst since last last checkpoint
+      source shift ∨ HonestCollision x last := by
   by_cases collision : HonestCollision x last
   · exact .inr collision
   left
@@ -492,7 +506,7 @@ theorem windowMarginDriftNear_of_runDriftReserve_direct
       Nat.lt_of_le_of_lt (UInt64.le_iff_toNat_le.mp justifiedLe)
         (forkWindow next mem)).resolve_right collision
   have honest : ∀ v ∈ p ∪ q, v ∈ UpHonest x windowFirst last := fun v mem =>
-    (Finset.mem_union.mp mem).elim (inP v) (inQ v)
+    (Finset.mem_union.mp mem).elim (fun h => (inP v h).1) (fun h => (inQ v h).1)
   -- The receiver's tick is at the real time of its reading, within the window.
   have clock₀ : (x.cfg k).clock w = some t :=
     ((x.step_at k).clock_eq (by rw [tick]; intro _; simp) (by rw [tick]; simp)).symm.trans clock
@@ -527,4 +541,94 @@ theorem windowMarginDriftNear_of_runDriftReserve_direct
       sourceMaximum.toNat + sourceScore.toNat + shift
   omega
 
+
+
+/-- A reserve over the runs from a call's source gives the drift bound, or two stores collide.
+
+The caller is read at the call; each receiver right after a tick of its own, up to `last`.
+
+The reserve and the bound count validators up and honest from `windowFirst` to `last`.
+
+The horizon bounds every honest store's epoch through `last`, and precedes the next fork. -/
+theorem windowMarginDriftNear_of_upRunDriftReserve_direct
+    (x : Framework.RealStsMulticastMultisetLog.Exec
+      (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
+    (hclock : Framework.RealStsMulticastMultisetLog.ClockAtTime x.toObservedRun)
+    (hacts : Framework.RealStsMulticastMultisetLog.ActsWithinSkew 0 x.toObservedRun)
+    (anchored : getForkchoiceStore config anchorState anchorBlock = .ok anchor)
+    (anchorSlot : anchorBlock.slot = anchorState.slot)
+    (sound : Invariant anchorState) (slots : 0 < config.SLOT_DURATION_MS)
+    (positive : 0 < preset.SLOTS_PER_EPOCH.toNat)
+    (window : 2 * preset.SLOTS_PER_EPOCH.toNat ≤ preset.SLOTS_PER_HISTORICAL_ROOT.toNat)
+    {last : ℕ} (nonzero : HeldBlockStateRootsNonzero x last)
+    (unslashed : HonestCountedStatesUnslashed x last) {horizon : Epoch}
+    (bounded : HonestStoreEpochsBounded x horizon last)
+    (forkWindow : ∀ next ∈ config.nextFork fork, horizon.toNat < next.2.toNat)
+    {u : ValidatorIndex} {n : ℕ} {lu : Framework.RealStsMulticastMultisetLog.Local _ _ _}
+    (callerKnown : (x.cfg n).nodes u = some lu) {tu : ℕ}
+    (callerClock : (x.cfg n).clock u = some tu) (callTime : tu ≤ last)
+    -- The call's source is a checkpoint on the parent's chain, recent for the parent.
+    {checkpoint : Checkpoint} {source : BeaconState preset fork} {parentRoot : Root}
+    {parent : BeaconBlock preset fork}
+    (sourceOk : lu.st.state.checkpointState checkpoint = .ok source)
+    (onChain : SourceOnParentChain lu.st.state checkpoint parentRoot parent)
+    -- The window of the honest stakes starts at `windowFirst` and ends at `last`.
+    --
+    -- Its validators are up at each slot start after `since`.
+    {windowFirst since : ℕ} (windowOrdered : windowFirst ≤ last) {shift : ℕ}
+    (reserve : RunDriftReserve (config := config) (checks := checks)
+      (J := {v | v ∈ UpHonest x windowFirst last ∧ UpAtSlotStarts x v since last}) source shift) :
+    WindowMarginDriftNear x parentRoot parent u n windowFirst since last last checkpoint
+      source shift ∨ HonestCollision x last := by
+  by_cases collision : HonestCollision x last
+  · exact .inr collision
+  left
+  intro _ _ w k l t head state score sourceScore current epoch first finish maximum sourceMaximum
+    tick known clock _ high _ headOk parentHeld descends currentOk epochOk near ordered read
+    firstOk finishOk stateOk scoreOk sourceScoreOk maximumOk sourceMaximumOk p q inP inQ
+  -- The justified epoch is within the horizon, so before the next fork.
+  have justifiedLe := (justified_epoch_le_horizon_direct x anchored sound anchorSlot slots bounded
+    w (k + 1) l t known clock high).1
+  -- A run joins the source to the receiver's justified state, at most four epochs later.
+  obtain ⟨-, -, gap, run⟩ := (justifiedRun_of_sourceOnParentChain_direct x anchored anchorSlot
+    sound slots positive window nonzero callerKnown known callerClock clock callTime high sourceOk
+    onChain stateOk read ordered epochOk near fun next mem =>
+      Nat.lt_of_le_of_lt (UInt64.le_iff_toNat_le.mp justifiedLe)
+        (forkWindow next mem)).resolve_right collision
+  have honest : ∀ v ∈ p ∪ q, v ∈ UpHonest x windowFirst last ∧ UpAtSlotStarts x v since last :=
+    fun v mem =>
+    (Finset.mem_union.mp mem).elim (inP v) (inQ v)
+  -- The receiver's tick is at the real time of its reading, within the window.
+  have clock₀ : (x.cfg k).clock w = some t :=
+    ((x.step_at k).clock_eq (by rw [tick]; intro _; simp) (by rw [tick]; simp)).symm.trans clock
+  have tickTime : x.stamp (k + 1) ≤ last := by
+    rw [(tick_at_real_time x hclock hacts clock₀ tick).1]
+    exact_mod_cast high
+  -- No validator of the window is slashed there: the justified block's state is counted.
+  have clean : ∀ v ∈ {v | v ∈ UpHonest x windowFirst last ∧ UpAtSlotStarts x v since last},
+      (slashedFlagAt state v.toNat).getD false = false := by
+    intro v hv
+    obtain ⟨base, _, baseHeld, _, kept⟩ :=
+      (reachable_direct x (fun _ => Store.Reachable.anchor anchored) (k + 1) w l
+        known).1.checkpointStatesFromBlocks (Store.checkpointState_ok_iff.mp stateOk)
+    have baseClean := unslashed w (k + 1) l t base known clock high
+      ⟨_, base, baseHeld, .inl rfl⟩ v (UpHonest.not_adv hv.1 windowOrdered tickTime)
+    rcases kept with ⟨-, rfl⟩ | ⟨-, _, -, processed⟩
+    · exact baseClean
+    · exact (slashedFlagAt_processSlots processed v.toNat).trans baseClean
+  have reserved := reserve state score sourceScore run gap clean scoreOk sourceScoreOk
+    (p ∪ q) honest
+  -- The window weighs at most its source weight plus the active rise.
+  have windowLe := Store.computeCommitteeWeightBetweenSlots_le_add_activeRise maximumOk
+    sourceMaximumOk
+  -- Each honest set's unslashed stake falls by at most the fall of the two sets together.
+  have fallP := stake_le_add_fall (unslashedActiveBalanceAt source)
+    (unslashedActiveBalanceAt state) (s := p) (t := p ∪ q) Finset.subset_union_left
+  have fallQ := stake_le_add_fall (unslashedActiveBalanceAt source)
+    (unslashedActiveBalanceAt state) (s := q) (t := p ∪ q) Finset.subset_union_right
+  show 2 * stake (unslashedActiveBalanceAt source) p + stake (unslashedActiveBalanceAt source) q +
+      maximum.toNat + score.toNat ≤
+    2 * stake (unslashedActiveBalanceAt state) p + stake (unslashedActiveBalanceAt state) q +
+      sourceMaximum.toNat + sourceScore.toNat + shift
+  omega
 end EthLib.Consensus.Models.Network.Direct

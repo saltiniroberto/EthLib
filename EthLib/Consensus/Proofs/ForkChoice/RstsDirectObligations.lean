@@ -173,12 +173,14 @@ def SourceWindowReadsAbove
 
 The receivers are read right after a tick of their own, from the caller's reading at the call on.
 
-The stakes are of validators up and honest from the window's start to its end. -/
+The stakes are of validators up and honest from the window's start to its end.
+
+They are up at each slot start after `since`. -/
 def WindowMarginDriftNear
     (x : Framework.RealStsMulticastMultisetLog.Exec
       (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs anchor))
     (parentRoot : Root) (parent : BeaconBlock preset fork) (u : ValidatorIndex)
-    (call windowFirst windowLast last : ℕ) (checkpoint : Checkpoint)
+    (call windowFirst since windowLast last : ℕ) (checkpoint : Checkpoint)
     (source : BeaconState preset fork) (shift : ℕ) : Prop :=
   ∀ tu, (x.cfg call).clock u = some tu →
   ∀ w k l t (head : ForkChoiceNode) state score sourceScore current epoch first finish maximum
@@ -202,8 +204,9 @@ def WindowMarginDriftNear
     l.st.state.computeCommitteeWeightBetweenSlots head.root state first finish = .ok maximum →
     l.st.state.computeCommitteeWeightBetweenSlots head.root source first finish =
       .ok sourceMaximum →
-    ∀ p q : Finset ValidatorIndex, (∀ v ∈ p, v ∈ UpHonest x windowFirst windowLast) →
-    (∀ v ∈ q, v ∈ UpHonest x windowFirst windowLast) →
+    ∀ p q : Finset ValidatorIndex,
+    (∀ v ∈ p, v ∈ UpHonest x windowFirst windowLast ∧ UpAtSlotStarts x v since windowLast) →
+    (∀ v ∈ q, v ∈ UpHonest x windowFirst windowLast ∧ UpAtSlotStarts x v since windowLast) →
     let sourceWeight := fun v => if v ∈ ((unslashedActiveBalances source).map (·.1)).toFinset
       then balanceAt source v.toNat else 0
     let receiverWeight := fun v => if v ∈ ((unslashedActiveBalances state).map (·.1)).toFinset

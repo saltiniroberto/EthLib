@@ -102,7 +102,7 @@ private theorem upAtSlotStarts_of_receiverUp_direct (slots : 0 < config.SLOT_DUR
 open Framework.RealStsMulticastMultisetLog Classical in
 /-- A caller's margin for a block gives a receiver its own source surplus, before Gloas.
 
-Its counts and the caller's reserve read the validators up and honest from the window to the time.
+Its counts and the caller's reserve read validators up and honest from the window to `windowLast`.
 
 The caller and the receiver are read right after ticks, up where the counted votes are owed.
 
@@ -167,14 +167,16 @@ theorem source_surplus_or_historical_evidence_direct
     --
     -- It is at most `since`, the time from which the covers read their receivers.
     {lo : ℕ} (loFirst : lo ≤ firstTime.toNat) (loSince : lo ≤ since) (room : ΔW ≤ lo)
+    -- The honest set ends at `windowLast`, at or after the receiver's reading.
+    {windowLast : ℕ} (windowEnd : time ≤ windowLast)
     {receiverLast : Slot}
     -- The caller's window reserve and the receiver's exit bound read one reserve value.
     --
-    -- The reserve reads the validators up and honest from the windows' start to the time.
+    -- The reserve reads the validators up and honest from the windows' start to the window's end.
     --
-    -- They are up at each slot start after `since`, up to the time.
-    (reserve : SourceWindowReserve (J := {v | v ∈ UpHonest x (lo - ΔW) time ∧ UpAtSlotStarts x v
-    since time})
+    -- They are up at each slot start after `since`, up to the window's end.
+    (reserve : SourceWindowReserve
+      (J := {v | v ∈ UpHonest x (lo - ΔW) windowLast ∧ UpAtSlotStarts x v since windowLast})
       (config := config)
       lu.st.state head source first receiverLast) {horizon : Epoch}
     (bounded : HonestStoreEpochsBounded x horizon time)
@@ -243,7 +245,7 @@ theorem source_surplus_or_historical_evidence_direct
     (parentStartOk : computeTimeAtSlotMs config genesisTimeMs parent.slot = .ok parentStart)
     (receiverRestartsAt : RestartsFromSlots x 0 ΔW w parentStart.toNat time)
     -- Each counted validator is up where its clock reads each of its deadlines in the window.
-    (dutiesUp : ∀ v ∈ UpHonest x (lo - ΔW) time, UpAtSlotStarts x v since time →
+    (dutiesUp : ∀ v ∈ UpHonest x (lo - ΔW) windowLast, UpAtSlotStarts x v since windowLast →
       ∀ s committeeIndex, slot ≤ s →
       s ≤ receiverLast → assignment.committee v s = some committeeIndex →
       ∀ deadline, IsAttestationDeadline fork config genesisTimeMs s deadline →
@@ -265,14 +267,14 @@ theorem source_surplus_or_historical_evidence_direct
             if v ∈ ((unslashedActiveBalances source).map (·.1)).toFinset
             then balanceAt source v.toNat else 0)
             {v ∈ lw.st.state.supportersOf source ⟨root, .pending⟩ |
-              v ∈ UpHonest x (lo - ΔW) time ∧ UpAtSlotStarts x v since time} +
+              v ∈ UpHonest x (lo - ΔW) windowLast ∧ UpAtSlotStarts x v since windowLast} +
           Models.stake (fun v =>
             if v ∈ ((unslashedActiveBalances source).map (·.1)).toFinset
             then balanceAt source v.toNat else 0)
             {v ∈ lw.st.state.parentVotersOf source participants block parent |
-              v ∈ UpHonest x (lo - ΔW) time ∧ UpAtSlotStarts x v since time}) ∨
+              v ∈ UpHonest x (lo - ΔW) windowLast ∧ UpAtSlotStarts x v since windowLast}) ∨
       HonestCollision x time ∨ HistoricalDirectSafetyEvidence x pre time := by
-  -- The window is ordered: `lo - ΔW ≤ lo ≤ firstTime ≤ begin = tu ≤ time`.
+  -- The window is ordered: `lo - ΔW ≤ lo ≤ firstTime ≤ begin = tu ≤ time ≤ windowLast`.
   have callerAbsent := absent u (n + 1) lu tu callerKnown callerClock callerTime
   have forward := (forwardReachableWith_direct x
     (fun _ => Store.ForwardReachableWith.anchor anchored) (n + 1) u lu callerKnown).1
@@ -285,17 +287,17 @@ theorem source_surplus_or_historical_evidence_direct
   rw [firstTimeOk, Except.ok.injEq] at firstTimeOk'
   subst firstTime'
   have firstTimeLeNat := UInt64.le_iff_toNat_le.mp firstTimeLe
-  have ordered : lo - ΔW ≤ time := by omega
+  have orderedW : lo - ΔW ≤ windowLast := by omega
   -- Each validator up and honest in the window came online by the caller's slot start.
   have membersOnline := membersOnline_of_upHonest_direct x hclock (lo := lo) (ΔW := ΔW)
-    (begin := begin) (by omega) ordered
+    (time := windowLast) (begin := begin) (by omega) orderedW
   exact source_surplus_or_historical_evidence_with_direct pos delivery hclock hacts relays
     unforgeable noCut slots positive minLookahead maxLookahead ring admitted half votes fits prompt
     windows anchored sound anchorSlot anchorBoundary callerTick callerRestarts callerKnown
     callerClock callerUpToDate headNode slotOk beginOk timeEq blockOk parentOk sourceOk boostOk
     firstOk lastOk beforeOk maximumOk parentParticipantsOk registry aligned increment supportOk
-    discountOk adversaryOk margin callerTime sourceReads firstTimeOk loFirst loSince room reserve
-    bounded
+    discountOk adversaryOk margin callerTime sourceReads firstTimeOk loFirst loSince room windowEnd
+    reserve bounded
     roots unslashed ceiling parameters genesis pre heldEarly enough terminal rootCovers headDescends
     historicalBelow callerEpochOk historicalEpochOk near epochStartOk epochStartTimeOk loEpoch
     historyCovers callerOnline callerStarted callerUp callerRestartsAt
@@ -312,7 +314,7 @@ open Framework.RealStsMulticastMultisetLog Classical in
 
 The caller's window reserve and the receiver's exit bound read one reserve value.
 
-Its counts read the validators up and honest from the window to the time.
+Its counts read the validators up and honest from the window to its end `windowLast`.
 
 Else honest stores collide, or direct-safety evidence holds. -/
 theorem isAncestor_getHead_of_historical_anchor_with_direct
@@ -375,14 +377,16 @@ theorem isAncestor_getHead_of_historical_anchor_with_direct
     --
     -- It is at most `since`, the time from which the covers read their receivers.
     {lo : ℕ} (loFirst : lo ≤ firstTime.toNat) (loSince : lo ≤ since) (room : ΔW ≤ lo)
+    -- The honest set ends at `windowLast`, at or after the receiver's reading.
+    {windowLast : ℕ} (windowEnd : time ≤ windowLast)
     {receiverLast : Slot} {exitAllowance : ℕ}
     -- The caller's window reserve and the receiver's exit bound read one reserve value.
     --
-    -- The reserve reads the validators up and honest from the windows' start to the time.
+    -- The reserve reads the validators up and honest from the windows' start to the window's end.
     --
-    -- They are up at each slot start after `since`, up to the time.
-    (reserve : SourceWindowReserveWith (J := {v | v ∈ UpHonest x (lo - ΔW) time ∧ UpAtSlotStarts x
-    v since time})
+    -- They are up at each slot start after `since`, up to the window's end.
+    (reserve : SourceWindowReserveWith
+      (J := {v | v ∈ UpHonest x (lo - ΔW) windowLast ∧ UpAtSlotStarts x v since windowLast})
       (config := config)
       lu.st.state head source first receiverLast exitAllowance) {horizon : Epoch}
     (bounded : HonestStoreEpochsBounded x horizon time)
@@ -451,7 +455,7 @@ theorem isAncestor_getHead_of_historical_anchor_with_direct
     (parentStartOk : computeTimeAtSlotMs config genesisTimeMs parent.slot = .ok parentStart)
     (receiverRestartsAt : RestartsFromSlots x 0 ΔW w parentStart.toNat time)
     -- Each counted validator is up where its clock reads each of its deadlines in the window.
-    (dutiesUp : ∀ v ∈ UpHonest x (lo - ΔW) time, UpAtSlotStarts x v since time →
+    (dutiesUp : ∀ v ∈ UpHonest x (lo - ΔW) windowLast, UpAtSlotStarts x v since windowLast →
       ∀ s committeeIndex, slot ≤ s →
       s ≤ receiverLast → assignment.committee v s = some committeeIndex →
       ∀ deadline, IsAttestationDeadline fork config genesisTimeMs s deadline →
@@ -461,8 +465,8 @@ theorem isAncestor_getHead_of_historical_anchor_with_direct
     -- From Gloas, honest registries must stay within the limit through `time`.
     (registries : .glamsterdam ≤ fork → HonestRegistriesWithinLimit x time)
     (membership : VotersInHeadWindow x block.parentRoot tu time)
-    (drift : WindowMarginDriftNear x block.parentRoot parent u (n + 1) (lo - ΔW) time time
-      checkpoint source shift)
+    (drift : WindowMarginDriftNear x block.parentRoot parent u (n + 1) (lo - ΔW) since windowLast
+      time checkpoint source shift)
     -- The reads take the receivers since the deadline of the parent's slot.
     {readsSince : ℕ}
     (readsSinceOk : IsAttestationDeadline fork config genesisTimeMs parent.slot readsSince)
@@ -477,7 +481,7 @@ theorem isAncestor_getHead_of_historical_anchor_with_direct
         lw.st.state.justifiedCheckpoint.epoch ≤ bound)) :
     (lw.st.state.isAncestor receiverHead ⟨root, .pending⟩ = .ok true ∨ HonestCollision x time) ∨
       HistoricalDirectSafetyEvidence x pre time := by
-  -- The window is ordered: `lo - ΔW ≤ lo ≤ firstTime ≤ begin = tu ≤ time`.
+  -- The window is ordered: `lo - ΔW ≤ lo ≤ firstTime ≤ begin = tu ≤ time ≤ windowLast`.
   have callerAbsent := absent u (n + 1) lu tu callerKnown callerClock callerTime
   have forward := (forwardReachableWith_direct x
     (fun _ => Store.ForwardReachableWith.anchor anchored) (n + 1) u lu callerKnown).1
@@ -491,16 +495,17 @@ theorem isAncestor_getHead_of_historical_anchor_with_direct
   subst firstTime'
   have firstTimeLeNat := UInt64.le_iff_toNat_le.mp firstTimeLe
   have ordered : lo - ΔW ≤ time := by omega
+  have orderedW : lo - ΔW ≤ windowLast := by omega
   -- Each validator up and honest in the window came online by the caller's slot start.
   have membersOnline := membersOnline_of_upHonest_direct x hclock (lo := lo) (ΔW := ΔW)
-    (begin := begin) (by omega) ordered
+    (time := windowLast) (begin := begin) (by omega) orderedW
   have sourceResult := source_surplus_or_historical_evidence_with_direct pos delivery hclock hacts
     relays unforgeable noCut slots positive minLookahead maxLookahead ring admitted half votes fits
     prompt windows anchored sound anchorSlot anchorBoundary callerTick callerRestarts callerKnown
     callerClock callerUpToDate headNode slotOk beginOk timeEq blockOk parentOk sourceOk boostOk
     firstOk lastOk beforeOk maximumOk parentParticipantsOk registry aligned increment supportOk
-    discountOk adversaryOk margin callerTime sourceReads firstTimeOk loFirst loSince room reserve
-    bounded
+    discountOk adversaryOk margin callerTime sourceReads firstTimeOk loFirst loSince room windowEnd
+    reserve bounded
     roots unslashed ceiling parameters genesis pre heldEarly enough terminal rootCovers headDescends
     historicalBelow callerEpochOk historicalEpochOk near epochStartOk epochStartTimeOk loEpoch
     historyCovers callerOnline callerStarted callerUp callerRestartsAt
@@ -528,31 +533,18 @@ theorem isAncestor_getHead_of_historical_anchor_with_direct
   · exact .inl (applyHead (.inl justified))
   · rcases route with justified | ⟨viable, boundLe⟩
     · exact .inl (applyHead (.inl justified))
-    · -- The surplus over the members up at the slot starts is a surplus over the honest set.
+    · -- The surplus is over the set the drift reads.
       obtain ⟨receiverMaximum, sourceMaximum, sourceScore, receiverMaximumOk, sourceMaximumOk,
         sourceScoreOk, surplusLt⟩ := surplus
-      refine .inl (applyHead (.inr ⟨viable, receiverParent, boundLe, receiverMaximum,
-        sourceMaximum, sourceScore, receiverMaximumOk, sourceMaximumOk, sourceScoreOk, ?_⟩))
-      have narrow : ∀ (S : Finset ValidatorIndex),
-          {v ∈ S | v ∈ UpHonest x (lo - ΔW) time ∧ UpAtSlotStarts x v since time} ⊆
-            {v ∈ S | v ∈ UpHonest x (lo - ΔW) time} := fun S v member =>
-        Finset.mem_filter.mpr ⟨(Finset.mem_filter.mp member).1, (Finset.mem_filter.mp member).2.1⟩
-      have supporters := stake_mono (w := fun v =>
-        if v ∈ ((unslashedActiveBalances source).map (·.1)).toFinset
-        then balanceAt source v.toNat else 0)
-        (narrow (lw.st.state.supportersOf source ⟨root, .pending⟩))
-      have voters := stake_mono (w := fun v =>
-        if v ∈ ((unslashedActiveBalances source).map (·.1)).toFinset
-        then balanceAt source v.toNat else 0)
-        (narrow (lw.st.state.parentVotersOf source participants block parent))
-      omega
+      exact .inl (applyHead (.inr ⟨viable, receiverParent, boundLe, receiverMaximum,
+        sourceMaximum, sourceScore, receiverMaximumOk, sourceMaximumOk, sourceScoreOk, surplusLt⟩))
   · exact .inl (.inr collision)
   · exact .inr evidence
 
 open Framework.RealStsMulticastMultisetLog Classical in
 /-- A historical margin before Gloas gives head ancestry, a collision of honest stores or evidence.
 
-Its counts read the validators up and honest from the window to the time.
+Its counts read the validators up and honest from the window to its end `windowLast`.
 
 The proof needs only a ceiling below `2^64` Gwei, so that the checked total cannot overflow. -/
 theorem isAncestor_getHead_of_historical_anchor_direct
@@ -615,14 +607,16 @@ theorem isAncestor_getHead_of_historical_anchor_direct
     --
     -- It is at most `since`, the time from which the covers read their receivers.
     {lo : ℕ} (loFirst : lo ≤ firstTime.toNat) (loSince : lo ≤ since) (room : ΔW ≤ lo)
+    -- The honest set ends at `windowLast`, at or after the receiver's reading.
+    {windowLast : ℕ} (windowEnd : time ≤ windowLast)
     {receiverLast : Slot}
     -- The caller's window reserve and the receiver's exit bound read one reserve value.
     --
-    -- The reserve reads the validators up and honest from the windows' start to the time.
+    -- The reserve reads the validators up and honest from the windows' start to the window's end.
     --
-    -- They are up at each slot start after `since`, up to the time.
-    (reserve : SourceWindowReserve (J := {v | v ∈ UpHonest x (lo - ΔW) time ∧ UpAtSlotStarts x v
-    since time})
+    -- They are up at each slot start after `since`, up to the window's end.
+    (reserve : SourceWindowReserve
+      (J := {v | v ∈ UpHonest x (lo - ΔW) windowLast ∧ UpAtSlotStarts x v since windowLast})
       (config := config)
       lu.st.state head source first receiverLast) {horizon : Epoch}
     (bounded : HonestStoreEpochsBounded x horizon time)
@@ -691,7 +685,7 @@ theorem isAncestor_getHead_of_historical_anchor_direct
     (parentStartOk : computeTimeAtSlotMs config genesisTimeMs parent.slot = .ok parentStart)
     (receiverRestartsAt : RestartsFromSlots x 0 ΔW w parentStart.toNat time)
     -- Each counted validator is up where its clock reads each of its deadlines in the window.
-    (dutiesUp : ∀ v ∈ UpHonest x (lo - ΔW) time, UpAtSlotStarts x v since time →
+    (dutiesUp : ∀ v ∈ UpHonest x (lo - ΔW) windowLast, UpAtSlotStarts x v since windowLast →
       ∀ s committeeIndex, slot ≤ s →
       s ≤ receiverLast → assignment.committee v s = some committeeIndex →
       ∀ deadline, IsAttestationDeadline fork config genesisTimeMs s deadline →
@@ -701,8 +695,8 @@ theorem isAncestor_getHead_of_historical_anchor_direct
     -- From Gloas, honest registries must stay within the limit through `time`.
     (preGloas : fork < .glamsterdam)
     (membership : VotersInHeadWindow x block.parentRoot tu time)
-    (drift : WindowMarginDriftNear x block.parentRoot parent u (n + 1) (lo - ΔW) time time
-      checkpoint source shift)
+    (drift : WindowMarginDriftNear x block.parentRoot parent u (n + 1) (lo - ΔW) since windowLast
+      time checkpoint source shift)
     -- The reads take the receivers since the deadline of the parent's slot.
     {readsSince : ℕ}
     (readsSinceOk : IsAttestationDeadline fork config genesisTimeMs parent.slot readsSince)
@@ -722,8 +716,8 @@ theorem isAncestor_getHead_of_historical_anchor_direct
     windows anchored sound anchorSlot anchorBoundary callerTick callerRestarts callerKnown
     callerClock callerUpToDate headNode slotOk beginOk timeEq blockOk parentOk sourceOk boostOk
     firstOk lastOk beforeOk maximumOk parentParticipantsOk registry aligned increment supportOk
-    discountOk adversaryOk margin callerTime sourceReads firstTimeOk loFirst loSince room reserve
-    bounded
+    discountOk adversaryOk margin callerTime sourceReads firstTimeOk loFirst loSince room windowEnd
+    reserve bounded
     roots unslashed ceiling parameters genesis pre heldEarly enough terminal rootCovers headDescends
     historicalBelow callerEpochOk historicalEpochOk near epochStartOk epochStartTimeOk loEpoch
     historyCovers callerOnline callerStarted callerUp callerRestartsAt
