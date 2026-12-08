@@ -324,6 +324,30 @@ theorem upRun_send :
   · change (upCfg P start A v t₀ d s₁ m 4).clock v = some d
     simp [(f 4).2.2.2.2.2.1]
 
+omit [DecidableEq μ] in
+/-- A tick that does nothing, where the clock already reads `t`, leaves the configuration as it was.
+
+So does the clock step to `t` there. -/
+private theorem setClock_eq_tick {P : Protocol ν μ σ κ} {start : ν → σ}
+    {c : Config ν μ (RstsState σ μ)} {p : ν} {t : ℕ} {s : σ} {view : Set μ}
+    (clock : c.clock p = some t) (known : c.nodes p = some ⟨⟨s, view⟩, ⟨s, view⟩⟩) :
+    setClock p t c = applyNodeStepResult (P.toRsts start) p ⟨⟨s, view⟩, []⟩ c := by
+  obtain ⟨nodes, clocks, views, sent, adv, crashed⟩ := c
+  simp only at clock known
+  simp only [setClock, applyNodeStepResult, applyEffects, List.foldl, Config.setNode,
+    getElem_config_eq_nodes, known, Option.map_some, Protocol.toRsts]
+  congr 1
+  · funext q
+    split_ifs with same
+    · subst same
+      exact known
+    · rfl
+  · funext q
+    split_ifs with same
+    · subst same
+      exact clock.symm
+    · rfl
+
 /-! ## A validator that also moves on its own message, receives it, and ticks later -/
 
 /-- The configurations of a run where `v` sends `m`, moves on it, receives it, and ticks at `L`.
@@ -360,11 +384,13 @@ noncomputable def recvCfg (P : Protocol ν μ σ κ) (start : ν → σ) (A : Fi
 
 /-- The steps of that run: as in `upLbl` up to the send, then a tick and the delivery.
 
+Where the clock already reads `d`, a tick that does nothing takes the place of the clock step to it.
+
 Then the clock moves to `L`, the validator ticks, and the clock moves on. -/
 def recvLbl (v : ν) (m : μ) (t₀ d L : ℕ) : ℕ → Action ν μ Empty
   | 0 => .setClock v t₀
   | 1 => .restart v false
-  | 2 => .setClock v d
+  | 2 => if t₀ < d then .setClock v d else .tick v
   | 3 => .tick v
   | 4 => .tick v
   | 5 => .tick v
@@ -445,10 +471,10 @@ theorem recvCfg_fields (n : ℕ) :
 
 /-- Each step of the receiver's run is a step of the framework.
 
-The clock moves forward at steps 2 and 7, and the protocol allows the moves and the send.
+The clock moves forward at step 7, and at step 2 unless it reads `d` already.
 
-The tick at `L` moves to `s₃`, or does nothing when `s₃` is `s₂`. -/
-theorem recvCfg_step (hv : v ∉ A) (later : t₀ < d) (early : d < L)
+The protocol allows the moves and the send. The tick at `L` moves to `s₃`, or does nothing. -/
+theorem recvCfg_step (hv : v ∉ A) (later : t₀ ≤ d) (early : d < L)
     (moves : P.Moves v d ∅ (start v) s₁) (sends : P.Sends v d ∅ s₁ m)
     (takes : P.Moves v d {m} s₁ s₂) (last : P.Moves v L {m} s₂ s₃ ∨ s₃ = s₂) :
     ∀ i, Step (P.toRsts start) (recvLbl v m t₀ d L i) (recvCfg P start A v t₀ d L s₁ s₂ s₃ m i)
@@ -459,12 +485,16 @@ theorem recvCfg_step (hv : v ∉ A) (later : t₀ < d) (early : d < L)
       (v := v) (t₀ := t₀) (d := d) (L := L) (s₁ := s₁) (s₂ := s₂) (s₃ := s₃) (m := m) 1
     refine ⟨⟨hadv ▸ hv, .inr hnodes, by simp [hclock]⟩, t₀, by simpa using hclock, rfl⟩
   | 2 => by
-    obtain ⟨hadv, -, -, -, hclock, -⟩ := recvCfg_fields (P := P) (start := start) (A := A)
+    obtain ⟨hadv, hcr, -, -, hclock, hnodes⟩ := recvCfg_fields (P := P) (start := start) (A := A)
       (v := v) (t₀ := t₀) (d := d) (L := L) (s₁ := s₁) (s₂ := s₂) (s₃ := s₃) (m := m) 2
-    refine ⟨⟨by rw [hadv]; exact hv, ?_⟩, rfl⟩
-    rw [hclock]
-    simp only [OfNat.ofNat_ne_zero, ↓reduceIte, Nat.reduceLeDiff]
-    exact later
+    simp only [OfNat.ofNat_ne_zero, ↓reduceIte, Nat.reduceLeDiff] at hclock hnodes
+    show Step _ (if t₀ < d then .setClock v d else .tick v) _ _
+    split_ifs with moved
+    · exact ⟨⟨by rw [hadv]; exact hv, by simpa [hclock] using moved⟩, rfl⟩
+    · obtain rfl : d = t₀ := by omega
+      refine ⟨⟨by rw [hadv]; exact hv, by simp [hcr], _, d, hnodes, hclock, trivial⟩,
+        _, d, _, hnodes, hclock, .inl rfl, ?_⟩
+      exact setClock_eq_tick hclock hnodes
   | 3 => by
     obtain ⟨hadv, hcr, -, -, hclock, hnodes⟩ := recvCfg_fields (P := P) (start := start) (A := A)
       (v := v) (t₀ := t₀) (d := d) (L := L) (s₁ := s₁) (s₂ := s₂) (s₃ := s₃) (m := m) 3
@@ -520,13 +550,13 @@ theorem recvCfg_step (hv : v ∉ A) (later : t₀ < d) (early : d < L)
       omega
 
 /-- The real times of the receiver's run never go back. -/
-theorem recvStamp_mono (later : t₀ < d) (early : d < L) :
+theorem recvStamp_mono (later : t₀ ≤ d) (early : d < L) :
     ∀ i, recvStamp t₀ d L i ≤ recvStamp t₀ d L (i + 1)
   | 0 => by simp [recvStamp]
   | 1 => le_rfl
   | 2 => by
     simp only [recvStamp]
-    exact_mod_cast later.le
+    exact_mod_cast later
   | 3 | 4 | 5 | 6 => le_rfl
   | 7 => by
     simp only [recvStamp]
@@ -538,7 +568,7 @@ theorem recvStamp_mono (later : t₀ < d) (early : d < L) :
 /-- The run where `v` comes online at `t₀`, sends `m` at `d`, takes it, receives it, ticks at `L`.
 -/
 noncomputable def recvRun (P : Protocol ν μ σ κ) (start : ν → σ) (A : Finset ν) (v : ν)
-    (t₀ d L : ℕ) (s₁ s₂ s₃ : σ) (m : μ) (hv : v ∉ A) (later : t₀ < d) (early : d < L)
+    (t₀ d L : ℕ) (s₁ s₂ s₃ : σ) (m : μ) (hv : v ∉ A) (later : t₀ ≤ d) (early : d < L)
     (moves : P.Moves v d ∅ (start v) s₁) (sends : P.Sends v d ∅ s₁ m)
     (takes : P.Moves v d {m} s₁ s₂) (last : P.Moves v L {m} s₂ s₃ ∨ s₃ = s₂) :
     Exec (P.toRsts start) where
@@ -558,7 +588,8 @@ noncomputable def recvRun (P : Protocol ν μ σ κ) (start : ν → σ) (A : Fi
   init := ⟨fun _ => rfl, fun _ => rfl, fun _ => rfl, rfl⟩
   step := recvCfg_step hv later early moves sends takes last
 
-variable {early : d < L} {takes : P.Moves v d {m} s₁ s₂} {last : P.Moves v L {m} s₂ s₃ ∨ s₃ = s₂}
+variable {later : t₀ ≤ d} {early : d < L} {takes : P.Moves v d {m} s₁ s₂}
+  {last : P.Moves v L {m} s₂ s₃ ∨ s₃ = s₂}
 
 /-- Each clock step of the receiver's run is taken at its reading, on one shared clock. -/
 theorem recvRun_clockAtTime :
@@ -569,8 +600,14 @@ theorem recvRun_clockAtTime :
   change recvLbl v m t₀ d L i = .setClock p t at hl
   change (t : ℝ) - 0 ≤ recvStamp t₀ d L (i + 1) ∧ recvStamp t₀ d L (i + 1) ≤ t + 0
   match i, hl with
-  | 0, hl | 2, hl | 7, hl =>
+  | 0, hl | 7, hl =>
     simp only [recvLbl, Action.setClock.injEq] at hl
+    obtain ⟨-, rfl⟩ := hl
+    simp [recvStamp]
+  | 2, hl =>
+    simp only [recvLbl] at hl
+    split_ifs at hl
+    simp only [Action.setClock.injEq] at hl
     obtain ⟨-, rfl⟩ := hl
     simp [recvStamp]
   | 1, hl | 3, hl | 4, hl | 5, hl | 6, hl | 8, hl => simp [recvLbl] at hl
@@ -598,8 +635,17 @@ theorem recvRun_actsWithinSkew :
   subst hp
   have hclock := f.2.2.2.2.1
   match i, hl, hc, hclock with
-  | 0, hl, _, _ | 2, hl, _, _ | 6, hl, _, _ | 7, hl, _, _ => simp [recvLbl] at hl
+  | 0, hl, _, _ | 6, hl, _, _ | 7, hl, _, _ => simp [recvLbl] at hl
   | k + 9, hl, _, _ => simp [recvLbl] at hl
+  | 2, hl, hc, hclock =>
+    simp only [recvLbl] at hl
+    split_ifs at hl with moved
+    · simp at hl
+    · rw [hclock] at hc
+      simp at hc
+      subst hc
+      simp only [recvStamp, add_zero]
+      exact_mod_cast (by omega : d ≤ t₀)
   | 1, _, hc, hclock | 3, _, hc, hclock | 4, _, hc, hclock | 5, _, hc, hclock
   | 8, _, hc, hclock =>
     rw [hclock] at hc
@@ -615,7 +661,10 @@ theorem recvRun_noCrashDuring :
   intro k p a j
   change recvLbl v m t₀ d L k ≠ _
   match k with
-  | 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 => simp [recvLbl]
+  | 0 | 1 | 3 | 4 | 5 | 6 | 7 | 8 => simp [recvLbl]
+  | 2 =>
+    simp only [recvLbl]
+    split_ifs <;> simp
   | k + 9 => simp [recvLbl]
 
 /-- Only step 4 of the receiver's run puts an envelope on the wire. -/
@@ -685,7 +734,10 @@ theorem recvRun_restartsBefore {ΔW k : ℕ}
   have hl1 : l = 1 := by
     match l, hr with
     | 1, _ => rfl
-    | 0, hr | 2, hr | 3, hr | 4, hr | 5, hr | 6, hr | 7, hr | 8, hr => simp [recvLbl] at hr
+    | 0, hr | 3, hr | 4, hr | 5, hr | 6, hr | 7, hr | 8, hr => simp [recvLbl] at hr
+    | 2, hr =>
+      simp only [recvLbl] at hr
+      split_ifs at hr
     | k + 9, hr => simp [recvLbl] at hr
   subst hl1
   simp only [recvStamp, Nat.cast_zero]

@@ -883,11 +883,11 @@ private theorem recvRun_proposes {store ticked taken caught : Store preset fork}
     (round : d.toUInt64.toNat = d) (notUp : store.timeMs.toNat ≠ d)
     (proposal : ProposalAt (recvRun (honestForkChoice config checks sources anchorState
         anchorBlock assignment genesisTimeMs) (fun _ => store) A v 0 d L ticked taken caught
-        (.block signed) hv later early moves sends takes last) v 1 d 4 ⟨⟨ticked, ∅⟩, ⟨ticked, ∅⟩⟩
+        (.block signed) hv later.le early moves sends takes last) v 1 d 4 ⟨⟨ticked, ∅⟩, ⟨ticked, ∅⟩⟩
         signed) :
     let x := recvRun (honestForkChoice config checks sources anchorState anchorBlock assignment
-      genesisTimeMs) (fun _ => store) A v 0 d L ticked taken caught (.block signed) hv later early
-      moves sends takes last
+      genesisTimeMs) (fun _ => store) A v 0 d L ticked taken caught (.block signed) hv later.le
+      early moves sends takes last
     Proposes 1 2 x := by
   intro x
   have f := fun n => recvCfg_fields (P := honestForkChoice config checks sources anchorState
@@ -929,7 +929,7 @@ private theorem recvRun_proposes {store ticked taken caught : Store preset fork}
     subst msg
     have : u = v := by
       have := recvRun_send (P := honestForkChoice config checks sources anchorState anchorBlock
-        assignment genesisTimeMs) (start := fun _ => store) (hv := hv) (later := later)
+        assignment genesisTimeMs) (start := fun _ => store) (hv := hv) (later := later.le)
         (early := early) (moves := moves) (sends := sends) (takes := takes) (last := last)
       rw [this.1] at tick
       exact (Action.tick.inj tick).symm
@@ -1057,14 +1057,14 @@ private theorem exists_takes_execution_direct {anchorState : BeaconState preset 
   have later : 0 < start := by omega
   let x := recvRun (honestForkChoice config .acceptAll sources anchorState anchorBlock assignment
     store.genesisTimeMs) (fun _ => store) (Finset.univ.erase v) v 0 start L ticked taken caught
-    (.block signed) notMem later early moves sends takes (.inl last)
+    (.block signed) notMem later.le early moves sends takes (.inl last)
   have f := fun n => recvCfg_fields (P := honestForkChoice config .acceptAll sources anchorState
     anchorBlock assignment store.genesisTimeMs) (start := fun _ => store)
     (A := Finset.univ.erase v) (v := v) (t₀ := 0) (d := start) (L := L) (s₁ := ticked)
     (s₂ := taken) (s₃ := caught) (m := .block signed) n
   obtain ⟨atTick, atSend, atClock⟩ := recvRun_send (P := honestForkChoice config .acceptAll
     sources anchorState anchorBlock assignment store.genesisTimeMs) (start := fun _ => store)
-    (hv := notMem) (later := later) (early := early) (moves := moves) (sends := sends)
+    (hv := notMem) (later := later.le) (early := early) (moves := moves) (sends := sends)
     (takes := takes) (last := .inl last)
   have known : (x.cfg 4).nodes v = some ⟨⟨ticked, ∅⟩, ⟨ticked, ∅⟩⟩ := by
     change (recvCfg _ _ _ v 0 start L ticked taken caught _ 4).nodes v = _
@@ -1427,8 +1427,6 @@ theorem exists_forkChoice_execution_direct {ν κ : Type} [DecidableEq ν]
     (anchored : getForkchoiceStore config anchorState anchorBlock = .ok store)
     {A : Finset ν} {v : ν} (honest : v ∉ A) (signed : SignedBeaconBlock preset fork) {Δ : ℕ}
     (positive : 0 < Δ)
-    -- The store's time is after time zero, when the validator comes online.
-    (timeLater : 0 < store.timeMs.toNat)
     -- The delay after a restart is at most the store's time.
     {ΔW : ℕ} (room : ΔW ≤ store.timeMs.toNat) :
     ∃ x : Exec ((forkChoice config checks sources (fun _ => (∅ : Set (ν × κ)))
@@ -1466,14 +1464,14 @@ theorem exists_forkChoice_execution_direct {ν κ : Type} [DecidableEq ν]
   have early : d < d + Δ := by omega
   let x := recvRun (forkChoice config checks sources (fun _ => (∅ : Set (ν × κ)))
     fun _ _ _ _ m => m = .block signed) (fun _ => store) A v 0 d (d + Δ) store store store
-    (.block signed) honest timeLater early moves rfl takes (.inr rfl)
+    (.block signed) honest (Nat.zero_le d) early moves rfl takes (.inr rfl)
   have f := fun n => recvCfg_fields (P := forkChoice config checks sources
     (fun _ => (∅ : Set (ν × κ))) fun _ _ _ _ m => m = .block signed) (start := fun _ => store)
     (A := A) (v := v) (t₀ := 0) (d := d) (L := d + Δ) (s₁ := store) (s₂ := store) (s₃ := store)
     (m := .block signed) n
   obtain ⟨atTick, atSend, atClock⟩ := recvRun_send (P := forkChoice config checks sources
     (fun _ => (∅ : Set (ν × κ))) fun _ _ _ _ m => m = .block signed) (start := fun _ => store)
-    (hv := honest) (later := timeLater) (early := early) (moves := moves) (sends := rfl)
+    (hv := honest) (later := Nat.zero_le d) (early := early) (moves := moves) (sends := rfl)
     (takes := takes) (last := .inr rfl)
   refine ⟨x, fun k => (f k).1, fun GST => recvRun_delivery positive GST ΔW, recvRun_clockAtTime,
     recvRun_actsWithinSkew, recvRun_noCrashDuring, ⟨1, 0, recvRun_comesOnlineAt, by omega⟩,
