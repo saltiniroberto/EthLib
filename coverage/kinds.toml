@@ -94,6 +94,8 @@ refinement = [
   "EthLib.Consensus.Proofs.ForkChoice.RstsDirectHistoricalAnchor",
   # The honest heads covered after a historical margin, from the root's viability, on rsts runs.
   "EthLib.Consensus.Proofs.ForkChoice.RstsDirectHistoricalCoverage",
+  # The members of a call's walk covered, on rsts runs.
+  "EthLib.Consensus.Proofs.ForkChoice.RstsDirectWalkCover",
   # The justification and finality of the state transition against Casper FFG and the stake.
   "EthLib.Consensus.Proofs.Transition.FfgFinality",
   "EthLib.Consensus.Proofs.Transition.FfgFinalityChain",
