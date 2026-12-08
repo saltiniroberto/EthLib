@@ -275,6 +275,7 @@ public import EthLib.Consensus.Proofs.Models.ForkChoice.LmdGhost
 public import EthLib.Consensus.Proofs.Models.ForkChoice.PayloadTree
 public import EthLib.Consensus.Proofs.Models.Network.Rsts
 public import EthLib.Consensus.Proofs.Models.Network.RstsMap
+public import EthLib.Consensus.Proofs.Models.Network.RstsProjection
 public import EthLib.Consensus.Proofs.ReqResp.Bounds
 public import EthLib.Consensus.Proofs.ReqResp.Chunk
 public import EthLib.Consensus.Proofs.ReqResp.Messages
