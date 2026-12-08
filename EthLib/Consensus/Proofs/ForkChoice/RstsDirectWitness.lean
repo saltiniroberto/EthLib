@@ -157,15 +157,6 @@ private theorem checkAttestationCommittees_firstCommittee {state : BeaconState p
     checked, countOk', liftAccessor, liftArith, slotZero, indexZero, committeeOk, bits, positive,
     ensure, bind, Except.bind, pure, Except.pure, Except.mapError]
 
-/-- A slot's start is at least the time of genesis, so it is not zero when genesis is not. -/
-private theorem computeTimeAtSlotMs_ne_zero {genesisTimeMs : UInt64}
-    (positive : 0 < genesisTimeMs.toNat) {slot : Slot} {start : UInt64}
-    (startOk : computeTimeAtSlotMs config genesisTimeMs slot = .ok start) : start.toNat ≠ 0 := by
-  simp only [computeTimeAtSlotMs, bind_ok_iff] at startOk
-  obtain ⟨_, -, summed⟩ := startOk
-  have sum := (addChecked_ok_iff.mp summed).2
-  omega
-
 /-- A slot's start is at least the time of genesis. -/
 private theorem genesis_le_computeTimeAtSlotMs {genesisTimeMs : UInt64} {slot : Slot}
     {start : UInt64} (startOk : computeTimeAtSlotMs config genesisTimeMs slot = .ok start) :
@@ -975,8 +966,7 @@ private theorem exists_takes_execution_direct {anchorState : BeaconState preset 
     (dueOk : getAttestationDueMs config fork = .ok due) {Δ : ℕ} (positive : 0 < Δ) {L : ℕ}
     (early : store.genesisTimeMs.toNat + config.SLOT_DURATION_MS.toNat < L)
     (late : L < store.genesisTimeMs.toNat + config.SLOT_DURATION_MS.toNat +
-      config.SLOT_DURATION_MS.toNat) (fitsL : L < 2 ^ 64)
-    (genesisLater : 0 < store.genesisTimeMs.toNat) {ΔW : ℕ} (room : ΔW ≤ L)
+      config.SLOT_DURATION_MS.toNat) (fitsL : L < 2 ^ 64) {ΔW : ℕ} (room : ΔW ≤ L)
     (noDuty : ∀ slot, assignment.committee signed.message.proposerIndex slot = none) :
     ∃ x : Exec (honestNode config .acceptAll sources anchorState anchorBlock assignment
         store.genesisTimeMs store),
@@ -1015,6 +1005,7 @@ private theorem exists_takes_execution_direct {anchorState : BeaconState preset 
       headDependent, parentDependent⟩, notHeld, takenOk, takenClock, takenHas, unique, silent⟩ :=
     proposal_stores (sources := sources) anchored stateZero blockZero before slotOne onAnchor
       parent rooted fresh transition noAttestations noSlashings slots epochs dueOk rfl fits
+  obtain ⟨-, -, -, anchorUpToDate⟩ := anchor_stores (sources := sources) anchored stateZero slots
   set v := signed.message.proposerIndex with vDef
   set start := store.genesisTimeMs.toNat + config.SLOT_DURATION_MS.toNat with startDef
   have round : start.toUInt64.toNat = start := by
@@ -1066,7 +1057,10 @@ private theorem exists_takes_execution_direct {anchorState : BeaconState preset 
     .block (Set.mem_singleton _) takenOk
   have last : Handles config .acceptAll sources L {.block signed} taken caught :=
     .tick (by rw [takenClock.1, tickedTime]; omega) fitsL caughtOk
-  have later : 0 < start := by omega
+  have later : 0 < start := by
+    have := UInt64.lt_iff_toNat_lt.mp slots
+    simp at this
+    omega
   let x := recvRun (honestForkChoice config .acceptAll sources anchorState anchorBlock assignment
     store.genesisTimeMs) (fun _ => store) (Finset.univ.erase v) v 0 start L ticked taken caught
     (.block signed) notMem later.le early moves sends takes (.inl last)
@@ -1074,6 +1068,10 @@ private theorem exists_takes_execution_direct {anchorState : BeaconState preset 
     anchorBlock assignment store.genesisTimeMs) (start := fun _ => store)
     (A := Finset.univ.erase v) (v := v) (t₀ := 0) (d := start) (L := L) (s₁ := ticked)
     (s₂ := taken) (s₃ := caught) (m := .block signed) n
+  obtain ⟨-, first, firstClock⟩ := recvRun_first (P := honestForkChoice config .acceptAll
+    sources anchorState anchorBlock assignment store.genesisTimeMs) (start := fun _ => store)
+    (hv := notMem) (later := later.le) (early := early) (moves := moves) (sends := sends)
+    (takes := takes) (last := .inl last)
   obtain ⟨atTick, atSend, atClock⟩ := recvRun_send (P := honestForkChoice config .acceptAll
     sources anchorState anchorBlock assignment store.genesisTimeMs) (start := fun _ => store)
     (hv := notMem) (later := later.le) (early := early) (moves := moves) (sends := sends)
@@ -1122,20 +1120,29 @@ private theorem exists_takes_execution_direct {anchorState : BeaconState preset 
     obtain ⟨-, rfl⟩ := recvRun_sent_new he
     rw [show (x.cfg i).adv = Finset.univ.erase v from (f i).1] at hs
     exact absurd (honest _ hs) hne
-  · -- The only slot start where `v` is up, up to the start of slot one, is that start.
+  · -- The slot starts where `v` is up, up to the start of slot one, are zero and that start.
+    --
+    -- A slot start at zero is genesis, where the tick from the anchor store is up to date.
     intro w slot slotStart startOk' o t₀' _ _ le ⟨i, hc, hn, _⟩
     by_cases same : v = w
     · subst same
       change (recvCfg _ _ _ v 0 start L ticked taken caught _ i).clock v = _ at hc
       rw [(f i).2.2.2.2.1] at hc
-      have nonzero := computeTimeAtSlotMs_ne_zero genesisLater startOk'
-      have atStart : slotStart.toNat = start := by
+      have reading : slotStart.toNat = 0 ∨ start ≤ slotStart.toNat := by
         split_ifs at hc <;> simp only [Option.some.injEq] at hc <;> omega
-      refine ⟨4, ⟨⟨ticked, ∅⟩, ⟨ticked, ∅⟩⟩, rfl, known, ?_, ?_⟩
-      · rw [atStart]
-        exact atClock
-      · rw [atStart]
-        exact upToDate
+      rcases reading with zero | late
+      · have atGenesis : slotStart.toNat = store.genesisTimeMs.toNat := by
+          have := genesis_le_computeTimeAtSlotMs startOk'
+          omega
+        refine ⟨2, ⟨⟨store, ∅⟩, ⟨store, ∅⟩⟩, rfl, first, by rw [firstClock, zero], ?_⟩
+        rw [atGenesis]
+        exact anchorUpToDate
+      · have atStart : slotStart.toNat = start := by omega
+        refine ⟨4, ⟨⟨ticked, ∅⟩, ⟨ticked, ∅⟩⟩, rfl, known, ?_, ?_⟩
+        · rw [atStart]
+          exact atClock
+        · rw [atStart]
+          exact upToDate
     · exact absurd ((f i).2.2.1 w same).1 hn
   · -- The proposer has no duty to vote, and no other validator is ever up.
     intro u slot committeeIndex time assigned _ o t₀' online _ _ _
@@ -1379,8 +1386,6 @@ theorem exists_synchronous_receiver_execution_direct {anchorState : BeaconState 
     {Δ : ℕ} (positive : 0 < Δ)
     -- The delay is shorter than the deadline, which falls inside the slot.
     (fast : Δ < due.toNat) (inSlot : due < config.SLOT_DURATION_MS)
-    -- Genesis is after time zero, when the validator comes online.
-    (genesisLater : 0 < store.genesisTimeMs.toNat)
     -- The delay after a restart is at most the time of the receiver's tick.
     {ΔW : ℕ} (room : ΔW ≤ store.genesisTimeMs.toNat + config.SLOT_DURATION_MS.toNat + Δ)
     -- The proposer has no duty to vote.
@@ -1432,7 +1437,7 @@ theorem exists_synchronous_receiver_execution_direct {anchorState : BeaconState 
     exists_takes_execution_direct (L := store.genesisTimeMs.toNat +
       config.SLOT_DURATION_MS.toNat + Δ) assignment anchored stateZero blockZero before slotOne
       onAnchor parent rooted fresh transition noAttestations noSlashings slots epochs dueOk
-      positive (by omega) (by omega) (by omega) genesisLater room noDuty
+      positive (by omega) (by omega) (by omega) room noDuty
   refine ⟨x, adv, delivery, hclock, hacts, crash, unforgeable, online, votes, ⟨l, proposal⟩, acts,
     restarts, ?_, l₀, _, known, clock, by omega, upToDate, accepted, unique, onDependent⟩
   rw [sent, received, max_eq_left (by positivity)]
