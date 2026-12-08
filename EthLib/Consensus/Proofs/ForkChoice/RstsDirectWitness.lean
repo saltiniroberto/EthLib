@@ -442,4 +442,691 @@ theorem exists_votes_execution_direct {anchorState : BeaconState preset fork}
     obtain ⟨rfl, rfl, rfl, rfl⟩ := asked u slot committeeIndex time assigned atDeadline
     exact ⟨4, _, attestation, indexed, vote, committees⟩
 
+/-! ## Runs where an honest validator proposes -/
+
+/-- The stores of an honest proposer of slot one, as in the witness of a proposal on executions.
+
+It ticks its store to the start of slot one, where its store names it the proposer.
+
+The block handler accepts its block there. The facts are those of that witness's proof. -/
+private theorem proposal_stores {anchorState : BeaconState preset fork}
+    {anchorBlock : BeaconBlock preset fork} {store : Store preset fork}
+    (anchored : getForkchoiceStore config anchorState anchorBlock = .ok store)
+    (stateZero : anchorState.slot = 0) (blockZero : anchorBlock.slot = 0)
+    (before : fork < .bellatrix) {signed : SignedBeaconBlock preset fork}
+    (slotOne : signed.message.slot = 1)
+    (onAnchor : SszType.hashTreeRoot anchorBlock = .ok signed.message.parentRoot)
+    (parent : anchorBlock.parentRoot ≠ signed.message.parentRoot) {root : Root}
+    (rooted : SszType.hashTreeRoot signed.message = .ok root)
+    (fresh : root ≠ signed.message.parentRoot) {post : BeaconState preset fork}
+    (transition : stateTransition config .acceptAll sources.engine anchorState signed = .ok post)
+    (noAttestations : signed.message.body.attestations.data = #[])
+    (noSlashings : signed.message.body.attesterSlashings.data = #[])
+    (slots : 0 < config.SLOT_DURATION_MS) (epochs : 1 < preset.SLOTS_PER_EPOCH) {due : UInt64}
+    (dueOk : getAttestationDueMs config fork = .ok due) {start : ℕ}
+    (startDef : start = store.genesisTimeMs.toNat + config.SLOT_DURATION_MS.toNat)
+    (fits : start < 2 ^ 64) :
+    ∃ ticked taken : Store preset fork,
+      computeTimeAtSlotMs config store.genesisTimeMs 1 = .ok start.toUInt64 ∧
+      store.getCurrentSlot config = .ok 0 ∧ store.timeMs.toNat = store.genesisTimeMs.toNat ∧
+      store.onTick config start.toUInt64 = .ok ticked ∧
+      ticked.timeMs.toNat = start ∧ ticked.genesisTimeMs = store.genesisTimeMs ∧
+      ticked.getCurrentSlot config = .ok 1 ∧
+      UpToDate config .acceptAll sources start ∅ ticked ∧
+      IsProposer config .acceptAll ticked 1 signed.message.proposerIndex ∧
+      (∃ head parentBlock, ticked.getHead config = .ok head ∧
+        head.root = signed.message.parentRoot ∧
+        ticked.blocks[signed.message.parentRoot]? = some parentBlock ∧
+        Store.parentPayloadStatus signed.message parentBlock = head.payloadStatus ∧
+        ticked.getShufflingDependentRoot head.root (computeEpochAtSlot preset 1) =
+          .ok signed.message.parentRoot ∧
+        ticked.getShufflingDependentRoot signed.message.parentRoot
+          (computeEpochAtSlot preset 1) = .ok signed.message.parentRoot) ∧
+      ticked.blocks.contains root = false ∧
+      ticked.onBlock config .acceptAll sources signed = .ok taken ∧
+      Store.SameClock ticked taken ∧ taken.blocks[root]? = some signed.message ∧
+      (∀ other block, taken.blocks[other]? = some block → block.slot = 1 → other = root) ∧
+      statements config .acceptAll anchorState anchorBlock (.block signed) = ∅ := by
+  subst startDef
+  have notGloas : fork < .glamsterdam := Nat.lt_trans before (by decide)
+  have notGloas' : ¬ .glamsterdam ≤ fork := Nat.not_le_of_lt notGloas
+  have notBellatrix : ¬ .bellatrix ≤ fork := Nat.not_le_of_lt before
+  have notDeneb : ¬ .dencun ≤ fork := fun h => notBellatrix (Nat.le_trans (by decide) h)
+  set parentRoot := signed.message.parentRoot with parentRootDef
+  obtain ⟨anchorRoot, blockRooted, blocks, states⟩ := getForkchoiceStore_maps anchored
+  obtain ⟨anchorRoot', blockRooted', -, -, justified, finalized, -, -⟩ :=
+    getForkchoiceStore_anchor anchored
+  rw [blockRooted, Except.ok.injEq] at blockRooted' onAnchor
+  subst blockRooted' onAnchor
+  -- The anchor sits at slot zero, so the clock of the store starts at genesis.
+  have clock : store.timeMs = store.genesisTimeMs := by
+    have timeOk := (getForkchoiceStore_timeMs anchored).2
+    have bounded := UInt64.toNat_lt store.genesisTimeMs
+    simp [stateZero, computeTimeAtSlotMs, Uint64.mulChecked, Uint64.addChecked, bind,
+      Except.bind, bounded] at timeOk
+    exact timeOk.symm
+  have epochZero : getCurrentEpoch anchorState = 0 := by
+    simp [getCurrentEpoch, computeEpochAtSlot, stateZero]
+  -- Slot one starts at the time `start`, one slot after genesis.
+  set start := store.genesisTimeMs.toNat + config.SLOT_DURATION_MS.toNat with startDef
+  have round : start.toUInt64.toNat = start := by
+    simp only [Nat.toUInt64_eq, UInt64.toNat_ofNat']
+    exact Nat.mod_eq_of_lt fits
+  have startOk : computeTimeAtSlotMs config store.genesisTimeMs 1 = .ok start.toUInt64 := by
+    have bounded := UInt64.toNat_lt config.SLOT_DURATION_MS
+    have sum : store.genesisTimeMs + config.SLOT_DURATION_MS = start.toUInt64 :=
+      UInt64.toNat_inj.mp (by rw [UInt64.toNat_add, round]; exact Nat.mod_eq_of_lt fits)
+    have fits' : store.genesisTimeMs.toNat + config.SLOT_DURATION_MS.toNat < 2 ^ 64 := fits
+    simp [computeTimeAtSlotMs, Uint64.mulChecked, Uint64.addChecked, bind, Except.bind, bounded,
+      sum]
+    exact fits'
+  have slotted : computeSlotAtTimeMs config store.genesisTimeMs start.toUInt64 = .ok 1 :=
+    EthLib.Consensus.computeSlotAtTimeMs_inside (due := 0) startOk (by simp [round]) slots
+  have startSlot : store.getCurrentSlot config = .ok 0 :=
+    stateZero ▸ getCurrentSlot_getForkchoiceStore slots anchored
+  -- The validator ticks its store to the start of slot one.
+  obtain ⟨ticked, tickedDef⟩ : ∃ ticked : Store preset fork,
+      ticked = { store with timeMs := start.toUInt64
+                            proposerBoostRoot := Vector.replicate 32 0 } :=
+    ⟨_, rfl⟩
+  have onTicked : store.onTick config start.toUInt64 = .ok ticked :=
+    tickedDef ▸ onTick_slotOne startSlot startOk slotted epochs
+  have tickedBlocks : ticked.blocks =
+      (∅ : Std.TreeMap Root (BeaconBlock preset fork)).insert parentRoot anchorBlock := by
+    rw [tickedDef, ← blocks]
+  have tickedStates : ticked.blockStates =
+      (∅ : Std.TreeMap Root (BeaconState preset fork)).insert parentRoot anchorState := by
+    rw [tickedDef, ← states]
+  have tickedGenesis : ticked.genesisTimeMs = store.genesisTimeMs := by rw [tickedDef]
+  have tickedTime : ticked.timeMs = start.toUInt64 := by rw [tickedDef]
+  have tickedSlot : ticked.getCurrentSlot config = .ok 1 := by
+    simp [Store.getCurrentSlot, tickedGenesis, tickedTime, slotted, Except.mapError]
+  have tickedEpoch : ticked.getCurrentStoreEpoch config = .ok 0 := by
+    simp [Store.getCurrentStoreEpoch, tickedSlot, computeEpochAtSlot_one epochs, bind,
+      Except.bind, pure, Except.pure]
+  have tickedJustified :
+      ticked.justifiedCheckpoint = ⟨getCurrentEpoch anchorState, parentRoot⟩ := by
+    rw [tickedDef, ← justified]
+  have tickedFinalized :
+      ticked.finalizedCheckpoint = ⟨getCurrentEpoch anchorState, parentRoot⟩ := by
+    rw [tickedDef, ← finalized]
+  have upToDate : UpToDate config .acceptAll sources start ∅ ticked := by
+    refine ⟨by rw [tickedTime, round], fun after handles => ?_⟩
+    cases handles with
+    | tick _ _ ticks =>
+      rw [show start.toUInt64 = ticked.timeMs from tickedTime.symm,
+        onTick_timeMs tickedSlot] at ticks
+      exact (Except.ok.inj ticks).symm
+    | _ => simp_all
+  -- The head of the ticked store is the anchor.
+  have head : ticked.getHead config = .ok ⟨parentRoot, .pending⟩ :=
+    getHead_anchor_of_epoch notGloas tickedBlocks tickedStates tickedJustified tickedFinalized
+      tickedEpoch stateZero blockZero parent
+  have anchorHeld : ticked.blocks[parentRoot]? = some anchorBlock := by
+    simp [tickedBlocks]
+  -- The transition goes through slot one, whose state names the validator as proposer.
+  obtain ⟨advanced, slotsOk, -, -, blockOk, -⟩ := stateTransition_ok transition
+  obtain ⟨headed, headedOk⟩ := processBlock_header_of_lt_gloas notGloas blockOk
+  obtain ⟨-, -, proposerOk, -⟩ := processBlockHeader_checks headedOk
+  rw [slotOne] at slotsOk
+  have names : IsProposer config .acceptAll ticked 1 signed.message.proposerIndex :=
+    ⟨_, anchorBlock, anchorState, advanced, head, anchorHeld, by simp [blockZero],
+      by simp [Store.blockState, tickedStates, pure, Except.pure],
+      by simp [lookaheadState, stateZero, slotsOk, Except.mapError], proposerOk⟩
+  -- The store holds only the anchor, so the block is new, and the handler accepts it.
+  have notHeld : ticked.blocks.contains root = false := by
+    simp [tickedBlocks, Ne.symm fresh]
+  have anchorAncestor : ticked.getAncestor ⟨parentRoot, .pending⟩ 0 = .ok ⟨parentRoot, .pending⟩ :=
+    Store.getAncestor_of_le anchorHeld (by simp [blockZero])
+  have dependent : computeShufflingDependentSlot preset 0 = .ok 0 := by
+    simp [computeShufflingDependentSlot, computeShufflingLookaheadStartSlot,
+      computeStartSlotAtEpoch, Uint64.mulChecked, Uint64.saturatingSub, bind, Except.bind, pure,
+      Except.pure]
+  have accepted : ∃ after, ticked.onBlock config .acceptAll sources signed = .ok after := by
+    -- The block passes its checks, on the anchor state.
+    have valid : ticked.validateOnBlock config .acceptAll sources signed root = .ok post := by
+      simp [Store.validateOnBlock, Store.blockState, tickedStates, Store.validateParentPayload,
+        notGloas', tickedSlot, slotOne, tickedFinalized, epochZero, computeStartSlotAtEpoch,
+        Uint64.mulChecked, Store.getCheckpointBlock, anchorAncestor, validateDataAvailability,
+        notDeneb, ← parentRootDef, transition, bind, Except.bind, pure, Except.pure,
+        Except.mapError]
+      -- The merge check runs only at Bellatrix.
+      intro same
+      subst same
+      exact absurd (by decide) notBellatrix
+    have postSlot : post.slot = 1 := slotOne ▸ (stateTransition_slot transition).2
+    -- With the block, the walk from either node down to slot zero ends at the anchor.
+    have anchorFound : ∀ blocks : Std.TreeMap Root (BeaconBlock preset fork),
+        blocks = ticked.blocks.insert root signed.message →
+        blocks[signed.message.parentRoot]? = some anchorBlock := by
+      rintro _ rfl
+      rw [← parentRootDef, Std.TreeMap.getElem?_insert]
+      split
+      · exact absurd (Std.LawfulEqCmp.eq_of_compare ‹_›) fresh
+      · exact anchorHeld
+    have anchorWalk : ∀ added : Store preset fork,
+        added.blocks = ticked.blocks.insert root signed.message →
+        added.getAncestor ⟨parentRoot, .pending⟩ 0 = .ok ⟨parentRoot, .pending⟩ :=
+      fun _ added => Store.getAncestor_of_le (anchorFound _ added) (by simp [blockZero])
+    have blockWalk : ∀ added : Store preset fork,
+        added.blocks = ticked.blocks.insert root signed.message →
+        added.getAncestor ⟨root, .pending⟩ 0 = .ok ⟨parentRoot, .pending⟩ := by
+      intro added addedBlocks
+      have found : added.blocks[root]? = some signed.message := by simp [addedBlocks]
+      rw [Store.getAncestor_step found (by simp [slotOne]) (anchorFound _ addedBlocks)
+        (by simp [blockZero, slotOne]), Store.getAncestor_of_le (anchorFound _ addedBlocks)
+          (by simp [blockZero])]
+      simp [Store.parentPayloadStatus, notGloas', parentRootDef]
+    have notMem : root ∉ ticked.blocks := by
+      intro mem
+      rw [Std.TreeMap.mem_iff_contains.mp mem] at notHeld
+      cases notHeld
+    -- The state after the block is in epoch zero, where justification changes nothing.
+    have justifiedPost : processJustificationAndFinalization post = .ok post := by
+      have low : getCurrentEpoch post ≤ GENESIS_EPOCH + 1 := by
+        simp [getCurrentEpoch, postSlot, computeEpochAtSlot_one epochs, GENESIS_EPOCH]
+      unfold processJustificationAndFinalization processJustificationAndFinalizationAltair
+      split <;> simp [pure, Except.pure]
+    simp only [Store.onBlock, rooted]
+    unfold Store.addBlock
+    simp [valid, head, Store.recordBlockPtcVotes, notGloas', Store.recordBlockTimeliness,
+      Store.block, Store.getTimeIntoSlotMs, Store.getCurrentSlot, tickedGenesis, tickedTime,
+      slotted, startOk, dueOk, Store.updateProposerBoostRoot, Store.getCurrentStoreEpoch,
+      computeEpochAtSlot_one epochs, Store.getShufflingDependentRoot, dependent,
+      anchorWalk, blockWalk, notMem, Store.computePulledUpTip, Store.blockState,
+      bind, Except.bind, pure, Except.pure, Except.mapError]
+    -- Whether or not the block takes the boost, the store then has a pulled-up tip.
+    have slotted' : computeSlotAtTimeMs config store.genesisTimeMs (UInt64.ofNat start) = .ok 1 :=
+      slotted
+    by_cases boosted : (1 = signed.message.slot ∧ 0 < due) ∧
+        ticked.proposerBoostRoot = Vector.replicate 32 0 <;>
+    · simp only [boosted, ↓reduceIte]
+      simp [justifiedPost, slotted', computeEpochAtSlot_one epochs, slotOne]
+  have silent : statements config .acceptAll anchorState anchorBlock (.block signed) = ∅ := by
+    simp [statements, noAttestations, noSlashings]
+  obtain ⟨taken, takenOk⟩ := accepted
+  have takenBlocks : taken.blocks = ticked.blocks.insert root signed.message :=
+    (Store.onBlock_insert rooted (by simp [notHeld]) takenOk).1
+  have tickedDependent : ticked.getShufflingDependentRoot parentRoot
+      (computeEpochAtSlot preset 1) = .ok parentRoot := by
+    simp [Store.getShufflingDependentRoot, computeEpochAtSlot_one epochs, dependent,
+      anchorAncestor, Except.mapError, bind, Except.bind, pure, Except.pure]
+  -- The store holds the anchor block at slot zero and the block, so no other block of slot one.
+  have unique : ∀ other block, taken.blocks[other]? = some block → block.slot = 1 →
+      other = root := by
+    intro other block found slot
+    rw [takenBlocks, tickedBlocks, Std.TreeMap.getElem?_insert, Std.TreeMap.getElem?_insert]
+      at found
+    split at found
+    · exact (Std.LawfulEqCmp.eq_of_compare ‹_›).symm
+    · split at found
+      · cases found
+        simp [blockZero] at slot
+      · simp at found
+  refine ⟨ticked, taken, startOk, startSlot, by rw [clock], onTicked, by rw [tickedTime, round],
+    tickedGenesis, tickedSlot, upToDate, names,
+    ⟨_, anchorBlock, head, rfl, anchorHeld, by simp [Store.parentPayloadStatus, notGloas'],
+      tickedDependent, tickedDependent⟩,
+    notHeld, takenOk, Store.onBlock_sameClock takenOk, by simp [takenBlocks], unique, silent⟩
+
+/-- An honest proposer has a run where it proposes, takes its block, receives it and ticks at `L`.
+
+The proposer comes online at time zero, and proposes at the start of slot one.
+
+Its block is delivered to it, and it ticks again at `L`, later in slot one.
+
+Every other validator is corrupted from the start. The proposer has no duty to vote. -/
+private theorem exists_takes_execution_direct {anchorState : BeaconState preset fork}
+    {anchorBlock : BeaconBlock preset fork} {store : Store preset fork}
+    (assignment : Assignment preset)
+    (anchored : getForkchoiceStore config anchorState anchorBlock = .ok store)
+    (stateZero : anchorState.slot = 0) (blockZero : anchorBlock.slot = 0)
+    (before : fork < .bellatrix) {signed : SignedBeaconBlock preset fork}
+    (slotOne : signed.message.slot = 1)
+    (onAnchor : SszType.hashTreeRoot anchorBlock = .ok signed.message.parentRoot)
+    (parent : anchorBlock.parentRoot ≠ signed.message.parentRoot) {root : Root}
+    (rooted : SszType.hashTreeRoot signed.message = .ok root)
+    (fresh : root ≠ signed.message.parentRoot) {post : BeaconState preset fork}
+    (transition : stateTransition config .acceptAll sources.engine anchorState signed = .ok post)
+    (noAttestations : signed.message.body.attestations.data = #[])
+    (noSlashings : signed.message.body.attesterSlashings.data = #[])
+    (slots : 0 < config.SLOT_DURATION_MS) (epochs : 1 < preset.SLOTS_PER_EPOCH) {due : UInt64}
+    (dueOk : getAttestationDueMs config fork = .ok due) {Δ : ℕ} (positive : 0 < Δ) {L : ℕ}
+    (early : store.genesisTimeMs.toNat + config.SLOT_DURATION_MS.toNat < L)
+    (late : L < store.genesisTimeMs.toNat + config.SLOT_DURATION_MS.toNat +
+      config.SLOT_DURATION_MS.toNat) (fitsL : L < 2 ^ 64)
+    (genesisLater : 0 < store.genesisTimeMs.toNat) {ΔW : ℕ} (room : ΔW ≤ L)
+    (noDuty : ∀ slot, assignment.committee signed.message.proposerIndex slot = none) :
+    ∃ x : Exec (honestNode config .acceptAll sources anchorState anchorBlock assignment
+        store.genesisTimeMs store),
+      (∀ k, (x.cfg k).adv = Finset.univ.erase signed.message.proposerIndex) ∧
+      Delivery x 0 Δ ΔW ∧ ClockAtTime x.toObservedRun ∧ ActsWithinSkew 0 x.toObservedRun ∧
+      NoCrashDuring x.toObservedRun ∧ UnforgeableOnRun x ∧
+      Prompt x (store.genesisTimeMs.toNat + config.SLOT_DURATION_MS.toNat) ∧
+      (∃ o t₀, ComesOnlineAt x signed.message.proposerIndex o t₀ ∧ t₀ + ΔW ≤ L) ∧
+      Votes 0 x ∧
+      (∃ l, (x.cfg 4).nodes signed.message.proposerIndex = some l ∧
+        IsProposer config .acceptAll l.st.state 1 signed.message.proposerIndex ∧
+        ProposalAt x signed.message.proposerIndex 1
+          (store.genesisTimeMs.toNat + config.SLOT_DURATION_MS.toNat) 4 l signed) ∧
+      x.stamp (4 + 1) = ((store.genesisTimeMs.toNat + config.SLOT_DURATION_MS.toNat : ℕ) : ℝ) ∧
+      (∀ k l, (x.cfg k).nodes signed.message.proposerIndex = some l →
+        Store.Reachable config anchorState anchorBlock l.st.state) ∧
+      x.lbl 8 = .tick signed.message.proposerIndex ∧
+      RestartsBefore x 0 ΔW 8 signed.message.proposerIndex ∧ x.stamp (8 + 1) = (L : ℝ) ∧
+      (x.cfg (8 + 1)).clock signed.message.proposerIndex = some L ∧
+      ∃ l₀, (x.cfg (8 + 1)).nodes signed.message.proposerIndex = some l₀ ∧
+        UpToDate config .acceptAll sources L l₀.st.view l₀.st.state ∧
+        (∃ after, l₀.st.state.onBlock config .acceptAll sources signed = .ok after) ∧
+        (∀ other block, l₀.st.state.blocks[other]? = some block → block.slot = 1 →
+          other = root) ∧
+        ∀ m ≤ 8, ∀ lm : Local _ _ _, (x.cfg m).nodes signed.message.proposerIndex = some lm →
+          lm.st.state.blocks[root]? = none → lm.st.state.getCurrentSlot config = .ok 1 →
+          ∃ head dependent, lm.st.state.getHead config = .ok head ∧
+            lm.st.state.getShufflingDependentRoot head.root (computeEpochAtSlot preset 1) =
+              .ok dependent ∧
+            lm.st.state.getShufflingDependentRoot signed.message.parentRoot
+              (computeEpochAtSlot preset 1) = .ok dependent := by
+  have fits : store.genesisTimeMs.toNat + config.SLOT_DURATION_MS.toNat < 2 ^ 64 := by omega
+  obtain ⟨ticked, taken, startOk, startSlot, clockNat, onTicked, tickedTime, tickedGenesis,
+    tickedSlot, upToDate, names, ⟨head, parentBlock, headOk, headRoot, parentHeld, parentStatus,
+      headDependent, parentDependent⟩, notHeld, takenOk, takenClock, takenHas, unique, silent⟩ :=
+    proposal_stores (sources := sources) anchored stateZero blockZero before slotOne onAnchor
+      parent rooted fresh transition noAttestations noSlashings slots epochs dueOk rfl fits
+  set v := signed.message.proposerIndex with vDef
+  set start := store.genesisTimeMs.toNat + config.SLOT_DURATION_MS.toNat with startDef
+  have round : start.toUInt64.toNat = start := by
+    simp only [Nat.toUInt64_eq, UInt64.toNat_ofNat']
+    exact Nat.mod_eq_of_lt fits
+  have takenSlot : taken.getCurrentSlot config = .ok 1 :=
+    takenClock.getCurrentSlot.trans tickedSlot
+  -- Later in slot one, the validator ticks again, which only sets the clock of its store.
+  have roundL : L.toUInt64.toNat = L := by
+    simp only [Nat.toUInt64_eq, UInt64.toNat_ofNat']
+    exact Nat.mod_eq_of_lt fitsL
+  have small : (L - start).toUInt64.toNat = L - start := by
+    simp only [Nat.toUInt64_eq, UInt64.toNat_ofNat']
+    exact Nat.mod_eq_of_lt (by omega)
+  have slottedL : computeSlotAtTimeMs config store.genesisTimeMs L.toUInt64 = .ok 1 :=
+    EthLib.Consensus.computeSlotAtTimeMs_inside (due := (L - start).toUInt64) startOk
+      (by rw [roundL, round, small]; omega)
+      (UInt64.lt_iff_toNat_lt.mpr (by rw [small]; omega))
+  obtain ⟨caught, caughtDef⟩ : ∃ caught : Store preset fork,
+      caught = { taken with timeMs := L.toUInt64 } :=
+    ⟨_, rfl⟩
+  have caughtOk : taken.onTick config L.toUInt64 = .ok caught :=
+    caughtDef ▸ onTick_sameSlot takenSlot (by rw [takenClock.2, tickedGenesis]; exact slottedL)
+  have caughtSlot : caught.getCurrentSlot config = .ok 1 := by
+    rw [caughtDef]
+    simp [Store.getCurrentSlot, takenClock.2, tickedGenesis, slottedL, Except.mapError]
+  have caughtHas : caught.blocks[root]? = some signed.message := by
+    rw [caughtDef]
+    exact takenHas
+  have caughtContains : caught.blocks.contains root :=
+    Std.TreeMap.contains_eq_isSome_getElem?.trans (by simp [caughtHas])
+  have caughtTime : caught.timeMs.toNat = L := by
+    rw [caughtDef]
+    exact roundL
+  -- The run starts the proposer, ticks, proposes, takes the block, receives it, ticks at `L`.
+  have notMem : v ∉ (Finset.univ.erase v : Finset ValidatorIndex) := Finset.notMem_erase v _
+  have honest : ∀ u, u ∉ (Finset.univ.erase v : Finset ValidatorIndex) → u = v := by
+    intro u outside
+    by_contra other
+    exact outside (Finset.mem_erase.mpr ⟨other, Finset.mem_univ u⟩)
+  have moves : Handles config .acceptAll sources start ∅ store ticked :=
+    .tick (by omega) fits onTicked
+  have sends : HonestSends config .acceptAll sources anchorState anchorBlock assignment
+      store.genesisTimeMs v start ∅ ticked (.block signed) := by
+    intro s mem _
+    rw [silent] at mem
+    exact absurd mem (Set.notMem_empty s)
+  have takes : Handles config .acceptAll sources start {.block signed} ticked taken :=
+    .block (Set.mem_singleton _) takenOk
+  have last : Handles config .acceptAll sources L {.block signed} taken caught :=
+    .tick (by rw [takenClock.1, tickedTime]; omega) fitsL caughtOk
+  have later : 0 < start := by omega
+  let x := recvRun (honestForkChoice config .acceptAll sources anchorState anchorBlock assignment
+    store.genesisTimeMs) (fun _ => store) (Finset.univ.erase v) v 0 start L ticked taken caught
+    (.block signed) notMem later early moves sends takes (.inl last)
+  have f := fun n => recvCfg_fields (P := honestForkChoice config .acceptAll sources anchorState
+    anchorBlock assignment store.genesisTimeMs) (start := fun _ => store)
+    (A := Finset.univ.erase v) (v := v) (t₀ := 0) (d := start) (L := L) (s₁ := ticked)
+    (s₂ := taken) (s₃ := caught) (m := .block signed) n
+  obtain ⟨atTick, atSend, atClock⟩ := recvRun_send (P := honestForkChoice config .acceptAll
+    sources anchorState anchorBlock assignment store.genesisTimeMs) (start := fun _ => store)
+    (hv := notMem) (later := later) (early := early) (moves := moves) (sends := sends)
+    (takes := takes) (last := .inl last)
+  have known : (x.cfg 4).nodes v = some ⟨⟨ticked, ∅⟩, ⟨ticked, ∅⟩⟩ := by
+    change (recvCfg _ _ _ v 0 start L ticked taken caught _ 4).nodes v = _
+    simp [(f 4).2.2.2.2.2]
+  have proposal : ProposalAt x v 1 start 4 ⟨⟨ticked, ∅⟩, ⟨ticked, ∅⟩⟩ signed :=
+    { tick := atTick
+      known := known
+      sends := ⟨_, atSend, rfl⟩
+      atTime := atClock
+      atStart := ⟨start.toUInt64, startOk, round.symm⟩
+      inSlot := slotOne
+      proposer := rfl
+      genesis := tickedGenesis
+      upToDate := upToDate
+      names := names
+      onHead := ⟨head, parentBlock, headOk, headRoot, parentHeld, parentStatus⟩
+      fresh := fun other hashed => by
+        rw [rooted, Except.ok.injEq] at hashed
+        rw [← hashed]
+        exact notHeld
+      accepted := ⟨taken, takenOk⟩ }
+  have caughtKnown : (x.cfg (8 + 1)).nodes v =
+      some ⟨⟨caught, {.block signed}⟩, ⟨caught, {.block signed}⟩⟩ := by
+    change (recvCfg _ _ _ v 0 start L ticked taken caught _ 9).nodes v = _
+    simp [(f 9).2.2.2.2.2]
+  refine ⟨x, fun k => (f k).1, recvRun_delivery positive 0 ΔW, recvRun_clockAtTime,
+    recvRun_actsWithinSkew, recvRun_noCrashDuring, ?_, ?_, ⟨1, 0, recvRun_comesOnlineAt, by omega⟩,
+    ?_, ⟨_, known, names, proposal⟩, by change recvStamp 0 start L 5 = _; simp [recvStamp],
+    fun k l hl => (reachable_direct x (fun _ => .anchor anchored) k v l hl).1, rfl,
+    recvRun_restartsBefore (by
+      change ((0 + ΔW : ℕ) : ℝ) ≤ ((L + (1 - 1) : ℕ) : ℝ)
+      exact_mod_cast (by omega)),
+    by change recvStamp 0 start L 9 = _; simp [recvStamp], ?_,
+    ⟨_, caughtKnown, ?_, ⟨caught, Store.onBlock_known rooted caughtContains⟩,
+      fun other block found => unique other block (by rw [caughtDef] at found; exact found), ?_⟩⟩
+  · -- The only send is the block of `v`, whose statements are its own.
+    intro i e he s _ hs hne
+    obtain ⟨-, rfl⟩ := recvRun_sent_new he
+    rw [show (x.cfg i).adv = Finset.univ.erase v from (f i).1] at hs
+    exact absurd (honest _ hs) hne
+  · -- The only slot start where `v` is up, up to the start of slot one, is that start.
+    intro w slot slotStart startOk' o t₀' _ _ le ⟨i, hc, hn, _⟩
+    by_cases same : v = w
+    · subst same
+      change (recvCfg _ _ _ v 0 start L ticked taken caught _ i).clock v = _ at hc
+      rw [(f i).2.2.2.2.1] at hc
+      have nonzero := computeTimeAtSlotMs_ne_zero genesisLater startOk'
+      have atStart : slotStart.toNat = start := by
+        split_ifs at hc <;> simp only [Option.some.injEq] at hc <;> omega
+      refine ⟨3, ⟨⟨ticked, ∅⟩, ⟨ticked, ∅⟩⟩, rfl, known, ?_, ?_⟩
+      · rw [atStart]
+        exact atClock
+      · rw [atStart]
+        exact upToDate
+    · exact absurd ((f i).2.2.1 w same).1 hn
+  · -- The proposer has no duty to vote, and no other validator is ever up.
+    intro u slot committeeIndex time assigned _ o t₀' online _ _ _
+    by_cases same : v = u
+    · subst same
+      rw [noDuty] at assigned
+      cases assigned
+    · exact absurd ((f (o + 1)).2.2.1 u same).1 online.2.1
+  · change (recvCfg _ _ _ v 0 start L ticked taken caught _ 9).clock v = _
+    simp [(f 9).2.2.2.2.1]
+  · rw [← caughtTime]
+    exact upToDate_known caughtSlot rooted caughtContains noAttestations noSlashings
+  · -- Before the store holds the block, it is the anchor's or the ticked one, with the anchor head.
+    intro m le lm hn missing current
+    change (recvCfg _ _ _ v 0 start L ticked taken caught _ m).nodes v = _ at hn
+    rw [(f m).2.2.2.2.2] at hn
+    split_ifs at hn
+    · cases hn
+      change store.getCurrentSlot config = _ at current
+      rw [startSlot] at current
+      exact absurd (Except.ok.inj current) (by decide)
+    · cases hn
+      exact ⟨head, _, headOk, headDependent, parentDependent⟩
+    · cases hn
+      exact ⟨head, _, headOk, headDependent, parentDependent⟩
+    · cases hn
+      change taken.blocks[root]? = none at missing
+      rw [takenHas] at missing
+      cases missing
+
+/-- Honest validators that propose have a run of the rsts framework that meets the premises on runs.
+
+In it one honest validator comes online at time zero, then proposes at the start of slot one.
+
+Every other validator is corrupted from the start. The proposer has no duty to vote.
+
+The witness covers one validator, one slot and the forks before Bellatrix. -/
+theorem exists_proposes_execution_direct {anchorState : BeaconState preset fork}
+    {anchorBlock : BeaconBlock preset fork} {store : Store preset fork}
+    (assignment : Assignment preset)
+    -- The store starts from an anchor.
+    (anchored : getForkchoiceStore config anchorState anchorBlock = .ok store)
+    -- The block and the state of the anchor sit at slot zero.
+    (stateZero : anchorState.slot = 0) (blockZero : anchorBlock.slot = 0)
+    -- The fork is before Bellatrix.
+    (before : fork < .bellatrix) {signed : SignedBeaconBlock preset fork}
+    -- The block is at slot one.
+    (slotOne : signed.message.slot = 1)
+    -- Its parent is the anchor block.
+    (onAnchor : SszType.hashTreeRoot anchorBlock = .ok signed.message.parentRoot)
+    -- The anchor block does not name its own root as its parent.
+    (parent : anchorBlock.parentRoot ≠ signed.message.parentRoot) {root : Root}
+    -- The root of the block is not that of the anchor block.
+    (rooted : SszType.hashTreeRoot signed.message = .ok root)
+    (fresh : root ≠ signed.message.parentRoot) {post : BeaconState preset fork}
+    -- The state transition accepts the block on the anchor state, with its state root.
+    (transition : stateTransition config .acceptAll sources.engine anchorState signed = .ok post)
+    -- The block carries no vote.
+    (noAttestations : signed.message.body.attestations.data = #[])
+    (noSlashings : signed.message.body.attesterSlashings.data = #[])
+    -- A slot lasts a positive time, and slot one does not start an epoch.
+    (slots : 0 < config.SLOT_DURATION_MS) (epochs : 1 < preset.SLOTS_PER_EPOCH)
+    -- The start of slot one fits in 64 bits, and so does the attestation deadline.
+    (fits : store.genesisTimeMs.toNat + config.SLOT_DURATION_MS.toNat < 2 ^ 64) {due : UInt64}
+    (dueOk : getAttestationDueMs config fork = .ok due)
+    -- Genesis is after time zero, when the validator comes online.
+    (genesisLater : 0 < store.genesisTimeMs.toNat)
+    -- The delay after a restart is at most the start of slot one.
+    {Δ ΔW : ℕ} (room : ΔW ≤ store.genesisTimeMs.toNat + config.SLOT_DURATION_MS.toNat)
+    -- The proposer has no duty to vote.
+    (noDuty : ∀ slot, assignment.committee signed.message.proposerIndex slot = none) :
+    ∃ x : Exec (honestNode config .acceptAll sources anchorState anchorBlock assignment
+        store.genesisTimeMs store),
+      -- Every validator but the proposer is corrupted from the start.
+      (∀ k, (x.cfg k).adv = Finset.univ.erase signed.message.proposerIndex) ∧
+      -- The run meets the delivery, one shared clock and no crash during a reaction.
+      Delivery x 0 Δ ΔW ∧ ClockAtTime x.toObservedRun ∧ ActsWithinSkew 0 x.toObservedRun ∧
+      NoCrashDuring x.toObservedRun ∧
+      -- No statement of an honest validator is forged.
+      UnforgeableOnRun x ∧
+      -- The proposer is up to date at each slot start up to the start of slot one.
+      Prompt x (store.genesisTimeMs.toNat + config.SLOT_DURATION_MS.toNat) ∧
+      -- The proposer comes online a delay after a restart before the start of slot one.
+      (∃ o t₀, ComesOnlineAt x signed.message.proposerIndex o t₀ ∧
+        t₀ + ΔW ≤ store.genesisTimeMs.toNat + config.SLOT_DURATION_MS.toNat) ∧
+      -- The duty to vote is met: no validator has one that is asked.
+      Votes 0 x ∧
+      -- The proposal is a delay after the restart.
+      RestartsBefore x 0 ΔW 4 signed.message.proposerIndex ∧
+      -- At its fifth step the proposer's store names it, and the step is its proposal of slot one.
+      (∃ l, (x.cfg 4).nodes signed.message.proposerIndex = some l ∧
+        IsProposer config .acceptAll l.st.state 1 signed.message.proposerIndex ∧
+        ProposalAt x signed.message.proposerIndex 1
+          (store.genesisTimeMs.toNat + config.SLOT_DURATION_MS.toNat) 4 l signed) ∧
+      -- The stores stay reachable.
+      ∀ k l, (x.cfg k).nodes signed.message.proposerIndex = some l →
+        Store.Reachable config anchorState anchorBlock l.st.state := by
+  obtain ⟨ticked, taken, startOk, -, clockNat, onTicked, -, tickedGenesis, -, upToDate, names,
+    ⟨head, parentBlock, headOk, headRoot, parentHeld, parentStatus, -, -⟩, notHeld, takenOk, -,
+      -, -, silent⟩ :=
+    proposal_stores (sources := sources) anchored stateZero blockZero before slotOne onAnchor
+      parent rooted fresh transition noAttestations noSlashings slots epochs dueOk rfl fits
+  set v := signed.message.proposerIndex with vDef
+  set start := store.genesisTimeMs.toNat + config.SLOT_DURATION_MS.toNat with startDef
+  have round : start.toUInt64.toNat = start := by
+    simp only [Nat.toUInt64_eq, UInt64.toNat_ofNat']
+    exact Nat.mod_eq_of_lt fits
+  -- The run starts the proposer, ticks to the start of slot one, and proposes.
+  have notMem : v ∉ (Finset.univ.erase v : Finset ValidatorIndex) := Finset.notMem_erase v _
+  have honest : ∀ u, u ∉ (Finset.univ.erase v : Finset ValidatorIndex) → u = v := by
+    intro u outside
+    by_contra other
+    exact outside (Finset.mem_erase.mpr ⟨other, Finset.mem_univ u⟩)
+  have moves : Handles config .acceptAll sources start ∅ store ticked :=
+    .tick (by omega) fits onTicked
+  have sends : HonestSends config .acceptAll sources anchorState anchorBlock assignment
+      store.genesisTimeMs v start ∅ ticked (.block signed) := by
+    intro s mem _
+    rw [silent] at mem
+    exact absurd mem (Set.notMem_empty s)
+  have later : 0 < start := by omega
+  let x := upRun (honestForkChoice config .acceptAll sources anchorState anchorBlock assignment
+    store.genesisTimeMs) (fun _ => store) (Finset.univ.erase v) v 0 start ticked (.block signed)
+    notMem later moves sends
+  have f := fun n => upCfg_fields (P := honestForkChoice config .acceptAll sources anchorState
+    anchorBlock assignment store.genesisTimeMs) (start := fun _ => store)
+    (A := Finset.univ.erase v) (v := v) (t₀ := 0) (d := start) (s₁ := ticked)
+    (m := .block signed) n
+  obtain ⟨atTick, atSend, atClock⟩ := upRun_send (P := honestForkChoice config .acceptAll
+    sources anchorState anchorBlock assignment store.genesisTimeMs) (start := fun _ => store)
+    (hv := notMem) (later := later) (moves := moves) (sends := sends)
+  have known : (x.cfg 4).nodes v = some ⟨⟨ticked, ∅⟩, ⟨ticked, ∅⟩⟩ := by
+    change (upCfg _ _ _ v 0 start ticked _ 4).nodes v = _
+    simp [(f 4).2.2.2.2.2.2]
+  have proposal : ProposalAt x v 1 start 4 ⟨⟨ticked, ∅⟩, ⟨ticked, ∅⟩⟩ signed :=
+    { tick := atTick
+      known := known
+      sends := ⟨_, atSend, rfl⟩
+      atTime := atClock
+      atStart := ⟨start.toUInt64, startOk, round.symm⟩
+      inSlot := slotOne
+      proposer := rfl
+      genesis := tickedGenesis
+      upToDate := upToDate
+      names := names
+      onHead := ⟨head, parentBlock, headOk, headRoot, parentHeld, parentStatus⟩
+      fresh := fun other hashed => by
+        rw [rooted, Except.ok.injEq] at hashed
+        rw [← hashed]
+        exact notHeld
+      accepted := ⟨taken, takenOk⟩ }
+  refine ⟨x, fun k => (f k).1, upRun_delivery 0 Δ ΔW, upRun_clockAtTime, upRun_actsWithinSkew,
+    upRun_noCrashDuring, ?_, ?_, ⟨1, 0, upRun_comesOnlineAt, by omega⟩, ?_,
+    upRun_restartsBefore (by omega) (.inr rfl), ⟨_, known, names, proposal⟩,
+    fun k l hl => (reachable_direct x (fun _ => .anchor anchored) k v l hl).1⟩
+  · -- The only send is the block of `v`, whose statements are its own.
+    intro i e he s _ hs hne
+    obtain ⟨-, rfl⟩ := upRun_sent_new he
+    rw [show (x.cfg i).adv = Finset.univ.erase v from (f i).1] at hs
+    exact absurd (honest _ hs) hne
+  · -- The only slot start where `v` is up, up to the start of slot one, is that start.
+    intro w slot slotStart startOk' o t₀' _ _ le ⟨i, hc, hn, _⟩
+    by_cases same : v = w
+    · subst same
+      change (upCfg _ _ _ v 0 start ticked _ i).clock v = _ at hc
+      rw [(f i).2.2.2.2.2.1] at hc
+      have nonzero := computeTimeAtSlotMs_ne_zero genesisLater startOk'
+      have atStart : slotStart.toNat = start := by
+        split_ifs at hc <;> simp only [Option.some.injEq] at hc <;> omega
+      refine ⟨3, ⟨⟨ticked, ∅⟩, ⟨ticked, ∅⟩⟩, rfl, known, ?_, ?_⟩
+      · rw [atStart]
+        exact atClock
+      · rw [atStart]
+        exact upToDate
+    · exact absurd ((f i).2.2.2.1 w same).1 hn
+  · -- The proposer has no duty to vote, and no other validator is ever up.
+    intro u slot committeeIndex time assigned _ o t₀' online _ _ _
+    by_cases same : v = u
+    · subst same
+      rw [noDuty] at assigned
+      cases assigned
+    · exact absurd ((f (o + 1)).2.2.2.1 u same).1 online.2.1
+
+/-- An honest proposer that takes its own block has a run where it is up to date in time.
+
+The run meets the hypotheses on the receiver of a timely honest block, with one validator.
+
+The receiver is the proposer, which ticks a delay after its proposal, before the deadline.
+
+Every other validator is corrupted from the start. The proposer has no duty to vote. -/
+theorem exists_synchronous_receiver_execution_direct {anchorState : BeaconState preset fork}
+    {anchorBlock : BeaconBlock preset fork} {store : Store preset fork}
+    (assignment : Assignment preset)
+    -- The store starts from an anchor.
+    (anchored : getForkchoiceStore config anchorState anchorBlock = .ok store)
+    -- The block and the state of the anchor sit at slot zero.
+    (stateZero : anchorState.slot = 0) (blockZero : anchorBlock.slot = 0)
+    -- The fork is before Bellatrix.
+    (before : fork < .bellatrix) {signed : SignedBeaconBlock preset fork}
+    -- The block is at slot one.
+    (slotOne : signed.message.slot = 1)
+    -- Its parent is the anchor block.
+    (onAnchor : SszType.hashTreeRoot anchorBlock = .ok signed.message.parentRoot)
+    -- The anchor block does not name its own root as its parent.
+    (parent : anchorBlock.parentRoot ≠ signed.message.parentRoot) {root : Root}
+    -- The root of the block is not that of the anchor block.
+    (rooted : SszType.hashTreeRoot signed.message = .ok root)
+    (fresh : root ≠ signed.message.parentRoot) {post : BeaconState preset fork}
+    -- The state transition accepts the block on the anchor state, with its state root.
+    (transition : stateTransition config .acceptAll sources.engine anchorState signed = .ok post)
+    -- The block carries no vote.
+    (noAttestations : signed.message.body.attestations.data = #[])
+    (noSlashings : signed.message.body.attesterSlashings.data = #[])
+    -- A slot lasts a positive time, and slot one does not start an epoch.
+    (slots : 0 < config.SLOT_DURATION_MS) (epochs : 1 < preset.SLOTS_PER_EPOCH)
+    -- The attestation deadline of slot one fits in 64 bits.
+    {due : UInt64} (dueOk : getAttestationDueMs config fork = .ok due)
+    (fits : store.genesisTimeMs.toNat + config.SLOT_DURATION_MS.toNat + due.toNat < 2 ^ 64)
+    {Δ : ℕ} (positive : 0 < Δ)
+    -- The delay is shorter than the deadline, which falls inside the slot.
+    (fast : Δ < due.toNat) (inSlot : due < config.SLOT_DURATION_MS)
+    -- Genesis is after time zero, when the validator comes online.
+    (genesisLater : 0 < store.genesisTimeMs.toNat)
+    -- The delay after a restart is at most the time of the receiver's tick.
+    {ΔW : ℕ} (room : ΔW ≤ store.genesisTimeMs.toNat + config.SLOT_DURATION_MS.toNat + Δ)
+    -- The proposer has no duty to vote.
+    (noDuty : ∀ slot, assignment.committee signed.message.proposerIndex slot = none) :
+    ∃ x : Exec (honestNode config .acceptAll sources anchorState anchorBlock assignment
+        store.genesisTimeMs store),
+      -- Every validator but the proposer is corrupted from the start.
+      (∀ k, (x.cfg k).adv = Finset.univ.erase signed.message.proposerIndex) ∧
+      -- The run meets the delivery, one shared clock and no crash during a reaction.
+      Delivery x 0 Δ ΔW ∧ ClockAtTime x.toObservedRun ∧ ActsWithinSkew 0 x.toObservedRun ∧
+      NoCrashDuring x.toObservedRun ∧
+      -- No statement of an honest validator is forged.
+      UnforgeableOnRun x ∧
+      -- The proposer comes online a delay after a restart before its tick as a receiver.
+      (∃ o t₀, ComesOnlineAt x signed.message.proposerIndex o t₀ ∧
+        t₀ + ΔW ≤ store.genesisTimeMs.toNat + config.SLOT_DURATION_MS.toNat + Δ) ∧
+      -- The duty to vote is met: no validator has one that is asked.
+      Votes 0 x ∧
+      -- The fifth step is the proposal of slot one, at the start of the slot.
+      (∃ l, ProposalAt x signed.message.proposerIndex 1
+        (store.genesisTimeMs.toNat + config.SLOT_DURATION_MS.toNat) 4 l signed) ∧
+      -- The ninth step is a tick of the proposer, a delay after its restart and its proposal.
+      x.lbl 8 = .tick signed.message.proposerIndex ∧
+      RestartsBefore x 0 ΔW 8 signed.message.proposerIndex ∧
+      max (x.stamp (4 + 1)) 0 + Δ ≤ x.stamp (8 + 1) ∧
+      -- Right after it, the store is up to date before the deadline.
+      ∃ l₀ t₀, (x.cfg (8 + 1)).nodes signed.message.proposerIndex = some l₀ ∧
+        (x.cfg (8 + 1)).clock signed.message.proposerIndex = some t₀ ∧
+        t₀ < store.genesisTimeMs.toNat + config.SLOT_DURATION_MS.toNat + due.toNat ∧
+        UpToDate config .acceptAll sources t₀ l₀.st.view l₀.st.state ∧
+        -- The block handler accepts the block there.
+        (∃ after, l₀.st.state.onBlock config .acceptAll sources signed = .ok after) ∧
+        -- The store holds no other block of slot one there.
+        (∀ other block, l₀.st.state.blocks[other]? = some block → block.slot = 1 →
+          other = root) ∧
+        -- Before it holds the block, in slot one, the head and the parent share a dependent root.
+        ∀ m ≤ 8, ∀ lm : Local _ _ _, (x.cfg m).nodes signed.message.proposerIndex = some lm →
+          lm.st.state.blocks[root]? = none → lm.st.state.getCurrentSlot config = .ok 1 →
+          ∃ head dependent, lm.st.state.getHead config = .ok head ∧
+            lm.st.state.getShufflingDependentRoot head.root (computeEpochAtSlot preset 1) =
+              .ok dependent ∧
+            lm.st.state.getShufflingDependentRoot signed.message.parentRoot
+              (computeEpochAtSlot preset 1) = .ok dependent := by
+  have short : Δ < config.SLOT_DURATION_MS.toNat :=
+    Nat.lt_trans fast (UInt64.lt_iff_toNat_lt.mp inSlot)
+  obtain ⟨x, adv, delivery, hclock, hacts, crash, unforgeable, -, online, votes,
+    ⟨l, -, -, proposal⟩, sent, -, acts, restarts, received, clock, l₀, known, upToDate,
+      accepted, unique, onDependent⟩ :=
+    exists_takes_execution_direct (L := store.genesisTimeMs.toNat +
+      config.SLOT_DURATION_MS.toNat + Δ) assignment anchored stateZero blockZero before slotOne
+      onAnchor parent rooted fresh transition noAttestations noSlashings slots epochs dueOk
+      positive (by omega) (by omega) (by omega) genesisLater room noDuty
+  refine ⟨x, adv, delivery, hclock, hacts, crash, unforgeable, online, votes, ⟨l, proposal⟩, acts,
+    restarts, ?_, l₀, _, known, clock, by omega, upToDate, accepted, unique, onDependent⟩
+  rw [sent, received, max_eq_left (by positivity)]
+  exact_mod_cast le_rfl
+
 end EthLib.Consensus.Models.Network.Direct
