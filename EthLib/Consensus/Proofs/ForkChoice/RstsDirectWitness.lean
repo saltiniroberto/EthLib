@@ -895,7 +895,7 @@ private theorem recvRun_proposes {store ticked taken caught : Store preset fork}
     (round : d.toUInt64.toNat = d) (notUp : store.timeMs.toNat ≠ d)
     (proposal : ProposalAt (recvRun (honestForkChoice config checks sources anchorState
         anchorBlock assignment genesisTimeMs) (fun _ => store) A v 0 d L ticked taken caught
-        (.block signed) hv later.le early moves sends takes last) v 1 d 4 ⟨⟨ticked, ∅⟩, ⟨ticked, ∅⟩⟩
+        (.block signed) hv later.le early moves sends takes last) v 1 d 5 ⟨⟨ticked, ∅⟩, ⟨ticked, ∅⟩⟩
         signed) :
     let x := recvRun (honestForkChoice config checks sources anchorState anchorBlock assignment
       genesisTimeMs) (fun _ => store) A v 0 d L ticked taken caught (.block signed) hv later.le
@@ -911,7 +911,7 @@ private theorem recvRun_proposes {store ticked taken caught : Store preset fork}
     rw [startOk, Except.ok.injEq] at ok
     subst ok
     rw [round]
-    refine ⟨4, _, proposal.known, proposal.atTime, proposal.genesis, proposal.upToDate, ?_,
+    refine ⟨5, _, proposal.known, proposal.atTime, proposal.genesis, proposal.upToDate, ?_,
       fun _ => ⟨signed, proposal⟩⟩
     intro k lt lk known clock upToDate
     change (recvCfg _ _ _ v 0 d L ticked taken caught _ k).nodes v = _ at known
@@ -921,9 +921,9 @@ private theorem recvRun_proposes {store ticked taken caught : Store preset fork}
     match k, lt with
     | 0, _ => simp at known
     | 1, _ => simp at known
-    | 2, _ => simp at clock; omega
-    | 3, _ =>
-      simp only [show ¬ (3 ≤ 1) by omega, show 3 ≤ 3 by omega, ite_false, ite_true,
+    | 2, _ | 3, _ => simp at clock; omega
+    | 4, _ =>
+      simp only [show ¬ (4 ≤ 1) by omega, show 4 ≤ 4 by omega, ite_false, ite_true,
         Option.some.injEq] at known
       subst known
       exact notUp upToDate.1
@@ -987,22 +987,22 @@ private theorem exists_takes_execution_direct {anchorState : BeaconState preset 
       (∃ o t₀, ComesOnlineAt x signed.message.proposerIndex o t₀ ∧ t₀ + ΔW ≤ L) ∧
       Votes 0 x ∧
       Proposes 1 2 x ∧
-      (∃ l, (x.cfg 4).nodes signed.message.proposerIndex = some l ∧
+      (∃ l, (x.cfg 5).nodes signed.message.proposerIndex = some l ∧
         IsProposer config .acceptAll l.st.state 1 signed.message.proposerIndex ∧
         ProposalAt x signed.message.proposerIndex 1
-          (store.genesisTimeMs.toNat + config.SLOT_DURATION_MS.toNat) 4 l signed) ∧
-      x.stamp (4 + 1) = ((store.genesisTimeMs.toNat + config.SLOT_DURATION_MS.toNat : ℕ) : ℝ) ∧
+          (store.genesisTimeMs.toNat + config.SLOT_DURATION_MS.toNat) 5 l signed) ∧
+      x.stamp (5 + 1) = ((store.genesisTimeMs.toNat + config.SLOT_DURATION_MS.toNat : ℕ) : ℝ) ∧
       (∀ k l, (x.cfg k).nodes signed.message.proposerIndex = some l →
         Store.Reachable config anchorState anchorBlock l.st.state) ∧
-      x.lbl 8 = .tick signed.message.proposerIndex ∧
-      RestartsBefore x 0 ΔW 8 signed.message.proposerIndex ∧ x.stamp (8 + 1) = (L : ℝ) ∧
-      (x.cfg (8 + 1)).clock signed.message.proposerIndex = some L ∧
-      ∃ l₀, (x.cfg (8 + 1)).nodes signed.message.proposerIndex = some l₀ ∧
+      x.lbl 9 = .tick signed.message.proposerIndex ∧
+      RestartsBefore x 0 ΔW 9 signed.message.proposerIndex ∧ x.stamp (9 + 1) = (L : ℝ) ∧
+      (x.cfg (9 + 1)).clock signed.message.proposerIndex = some L ∧
+      ∃ l₀, (x.cfg (9 + 1)).nodes signed.message.proposerIndex = some l₀ ∧
         UpToDate config .acceptAll sources L l₀.st.view l₀.st.state ∧
         (∃ after, l₀.st.state.onBlock config .acceptAll sources signed = .ok after) ∧
         (∀ other block, l₀.st.state.blocks[other]? = some block → block.slot = 1 →
           other = root) ∧
-        ∀ m ≤ 8, ∀ lm : Local _ _ _, (x.cfg m).nodes signed.message.proposerIndex = some lm →
+        ∀ m ≤ 9, ∀ lm : Local _ _ _, (x.cfg m).nodes signed.message.proposerIndex = some lm →
           lm.st.state.blocks[root]? = none → lm.st.state.getCurrentSlot config = .ok 1 →
           ∃ head dependent, lm.st.state.getHead config = .ok head ∧
             lm.st.state.getShufflingDependentRoot head.root (computeEpochAtSlot preset 1) =
@@ -1078,10 +1078,10 @@ private theorem exists_takes_execution_direct {anchorState : BeaconState preset 
     sources anchorState anchorBlock assignment store.genesisTimeMs) (start := fun _ => store)
     (hv := notMem) (later := later.le) (early := early) (moves := moves) (sends := sends)
     (takes := takes) (last := .inl last)
-  have known : (x.cfg 4).nodes v = some ⟨⟨ticked, ∅⟩, ⟨ticked, ∅⟩⟩ := by
-    change (recvCfg _ _ _ v 0 start L ticked taken caught _ 4).nodes v = _
-    simp [(f 4).2.2.2.2.2]
-  have proposal : ProposalAt x v 1 start 4 ⟨⟨ticked, ∅⟩, ⟨ticked, ∅⟩⟩ signed :=
+  have known : (x.cfg 5).nodes v = some ⟨⟨ticked, ∅⟩, ⟨ticked, ∅⟩⟩ := by
+    change (recvCfg _ _ _ v 0 start L ticked taken caught _ 5).nodes v = _
+    simp [(f 5).2.2.2.2.2]
+  have proposal : ProposalAt x v 1 start 5 ⟨⟨ticked, ∅⟩, ⟨ticked, ∅⟩⟩ signed :=
     { tick := atTick
       known := known
       sends := ⟨_, atSend, rfl⟩
@@ -1098,10 +1098,10 @@ private theorem exists_takes_execution_direct {anchorState : BeaconState preset 
         rw [← hashed]
         exact notHeld
       accepted := ⟨taken, takenOk⟩ }
-  have caughtKnown : (x.cfg (8 + 1)).nodes v =
+  have caughtKnown : (x.cfg (9 + 1)).nodes v =
       some ⟨⟨caught, {.block signed}⟩, ⟨caught, {.block signed}⟩⟩ := by
-    change (recvCfg _ _ _ v 0 start L ticked taken caught _ 9).nodes v = _
-    simp [(f 9).2.2.2.2.2]
+    change (recvCfg _ _ _ v 0 start L ticked taken caught _ 10).nodes v = _
+    simp [(f 10).2.2.2.2.2]
   have notUp : store.timeMs.toNat ≠ start := by
     have := UInt64.lt_iff_toNat_lt.mp slots
     simp at this
@@ -1109,12 +1109,12 @@ private theorem exists_takes_execution_direct {anchorState : BeaconState preset 
   refine ⟨x, fun k => (f k).1, recvRun_delivery positive 0 ΔW, recvRun_clockAtTime,
     recvRun_actsWithinSkew, recvRun_noCrashDuring, ?_, ?_, ⟨1, 0, recvRun_comesOnlineAt, by omega⟩,
     ?_, (recvRun_proposes notMem later early moves sends takes (.inl last) startOk round notUp
-      proposal), ⟨_, known, names, proposal⟩, by change recvStamp 0 start L 5 = _; simp [recvStamp],
+      proposal), ⟨_, known, names, proposal⟩, by change recvStamp 0 start L 6 = _; simp [recvStamp],
     fun k l hl => (reachable_direct x (fun _ => .anchor anchored) k v l hl).1, rfl,
     recvRun_restartsBefore (by
       change ((0 + ΔW : ℕ) : ℝ) ≤ ((L + (1 - 1) : ℕ) : ℝ)
       exact_mod_cast (by omega)),
-    by change recvStamp 0 start L 9 = _; simp [recvStamp], ?_,
+    by change recvStamp 0 start L 10 = _; simp [recvStamp], ?_,
     ⟨_, caughtKnown, ?_, ⟨caught, Store.onBlock_known rooted caughtContains⟩,
       fun other block found => unique other block (by rw [caughtDef] at found; exact found), ?_⟩⟩
   · -- The only send is the block of `v`, whose statements are its own.
@@ -1131,7 +1131,7 @@ private theorem exists_takes_execution_direct {anchorState : BeaconState preset 
       have nonzero := computeTimeAtSlotMs_ne_zero genesisLater startOk'
       have atStart : slotStart.toNat = start := by
         split_ifs at hc <;> simp only [Option.some.injEq] at hc <;> omega
-      refine ⟨3, ⟨⟨ticked, ∅⟩, ⟨ticked, ∅⟩⟩, rfl, known, ?_, ?_⟩
+      refine ⟨4, ⟨⟨ticked, ∅⟩, ⟨ticked, ∅⟩⟩, rfl, known, ?_, ?_⟩
       · rw [atStart]
         exact atClock
       · rw [atStart]
@@ -1144,8 +1144,8 @@ private theorem exists_takes_execution_direct {anchorState : BeaconState preset 
       rw [noDuty] at assigned
       cases assigned
     · exact absurd ((f (o + 1)).2.2.1 u same).1 online.2.1
-  · change (recvCfg _ _ _ v 0 start L ticked taken caught _ 9).clock v = _
-    simp [(f 9).2.2.2.2.1]
+  · change (recvCfg _ _ _ v 0 start L ticked taken caught _ 10).clock v = _
+    simp [(f 10).2.2.2.2.1]
   · rw [← caughtTime]
     exact upToDate_known caughtSlot rooted caughtContains noAttestations noSlashings
   · -- Before the store holds the block, it is the anchor's or the ticked one, with the anchor head.
@@ -1399,16 +1399,16 @@ theorem exists_synchronous_receiver_execution_direct {anchorState : BeaconState 
         t₀ + ΔW ≤ store.genesisTimeMs.toNat + config.SLOT_DURATION_MS.toNat + Δ) ∧
       -- The duty to vote is met: no validator has one that is asked.
       Votes 0 x ∧
-      -- The fifth step is the proposal of slot one, at the start of the slot.
+      -- The sixth step is the proposal of slot one, at the start of the slot.
       (∃ l, ProposalAt x signed.message.proposerIndex 1
-        (store.genesisTimeMs.toNat + config.SLOT_DURATION_MS.toNat) 4 l signed) ∧
-      -- The ninth step is a tick of the proposer, a delay after its restart and its proposal.
-      x.lbl 8 = .tick signed.message.proposerIndex ∧
-      RestartsBefore x 0 ΔW 8 signed.message.proposerIndex ∧
-      max (x.stamp (4 + 1)) 0 + Δ ≤ x.stamp (8 + 1) ∧
+        (store.genesisTimeMs.toNat + config.SLOT_DURATION_MS.toNat) 5 l signed) ∧
+      -- The tenth step is a tick of the proposer, a delay after its restart and its proposal.
+      x.lbl 9 = .tick signed.message.proposerIndex ∧
+      RestartsBefore x 0 ΔW 9 signed.message.proposerIndex ∧
+      max (x.stamp (5 + 1)) 0 + Δ ≤ x.stamp (9 + 1) ∧
       -- Right after it, the store is up to date before the deadline.
-      ∃ l₀ t₀, (x.cfg (8 + 1)).nodes signed.message.proposerIndex = some l₀ ∧
-        (x.cfg (8 + 1)).clock signed.message.proposerIndex = some t₀ ∧
+      ∃ l₀ t₀, (x.cfg (9 + 1)).nodes signed.message.proposerIndex = some l₀ ∧
+        (x.cfg (9 + 1)).clock signed.message.proposerIndex = some t₀ ∧
         t₀ < store.genesisTimeMs.toNat + config.SLOT_DURATION_MS.toNat + due.toNat ∧
         UpToDate config .acceptAll sources t₀ l₀.st.view l₀.st.state ∧
         -- The block handler accepts the block there.
@@ -1417,7 +1417,7 @@ theorem exists_synchronous_receiver_execution_direct {anchorState : BeaconState 
         (∀ other block, l₀.st.state.blocks[other]? = some block → block.slot = 1 →
           other = root) ∧
         -- Before it holds the block, in slot one, the head and the parent share a dependent root.
-        ∀ m ≤ 8, ∀ lm : Local _ _ _, (x.cfg m).nodes signed.message.proposerIndex = some lm →
+        ∀ m ≤ 9, ∀ lm : Local _ _ _, (x.cfg m).nodes signed.message.proposerIndex = some lm →
           lm.st.state.blocks[root]? = none → lm.st.state.getCurrentSlot config = .ok 1 →
           ∃ head dependent, lm.st.state.getHead config = .ok head ∧
             lm.st.state.getShufflingDependentRoot head.root (computeEpochAtSlot preset 1) =
@@ -1465,22 +1465,22 @@ theorem exists_forkChoice_execution_direct {ν κ : Type} [DecidableEq ν]
       ActsWithinSkew 0 x.toObservedRun ∧ NoCrashDuring x.toObservedRun ∧
       -- The validator comes online a delay after a restart before the store's time.
       (∃ o t₀, ComesOnlineAt x v o t₀ ∧ t₀ + ΔW ≤ store.timeMs.toNat) ∧
-      -- At its fifth step it ticks at the store's time and puts the block on the wire.
-      x.lbl 4 = .tick v ∧
+      -- At its sixth step it ticks at the store's time and puts the block on the wire.
+      x.lbl 5 = .tick v ∧
       (⟨.block signed, .all⟩ : Addressed ν (Message preset fork)).sign v ∈
-        (x.cfg (4 + 1)).sent - (x.cfg 4).sent ∧
-      (x.cfg 4).clock v = some store.timeMs.toNat ∧
-      -- Its sixth step is a tick, a delay after its restart, from a record that holds the block.
+        (x.cfg (5 + 1)).sent - (x.cfg 5).sent ∧
+      (x.cfg 5).clock v = some store.timeMs.toNat ∧
+      -- Its seventh step is a tick, a delay after its restart, from a record that holds the block.
       --
       -- There it moves to its own store again.
-      x.lbl 5 = .tick v ∧ RestartsBefore x 0 ΔW 5 v ∧
-      (x.cfg 5).nodes v =
+      x.lbl 6 = .tick v ∧ RestartsBefore x 0 ΔW 6 v ∧
+      (x.cfg 6).nodes v =
         some ⟨⟨store, {.block signed}⟩, ⟨store, {.block signed}⟩⟩ ∧
-      (x.cfg (5 + 1)).nodes v =
+      (x.cfg (6 + 1)).nodes v =
         some ⟨⟨store, {.block signed}⟩, ⟨store, {.block signed}⟩⟩ ∧
       -- After the delivery, every validator that is up holds the block, at the store's time.
-      (∀ u l, (x.cfg 7).nodes u = some l → .block signed ∈ l.st.view) ∧
-      (x.cfg 7).clock v = some store.timeMs.toNat ∧
+      (∀ u l, (x.cfg 8).nodes u = some l → .block signed ∈ l.st.view) ∧
+      (x.cfg 8).clock v = some store.timeMs.toNat ∧
       -- Every store that is up is the anchor's store, so it stays reachable.
       ∀ k u l, (x.cfg k).nodes u = some l →
         l.st.state = store ∧ Store.Reachable config anchorState anchorBlock l.st.state := by
@@ -1506,24 +1506,24 @@ theorem exists_forkChoice_execution_direct {ν κ : Type} [DecidableEq ν]
     recvRun_restartsBefore (by
       change ((0 + ΔW : ℕ) : ℝ) ≤ ((d : ℕ) : ℝ)
       exact_mod_cast (by omega)), ?_, ?_, ?_, ?_, ?_⟩
-  · change (recvCfg _ _ _ v 0 d (d + Δ) store store store _ 5).nodes v = _
-    simp [(f 5).2.2.2.2.2]
   · change (recvCfg _ _ _ v 0 d (d + Δ) store store store _ 6).nodes v = _
     simp [(f 6).2.2.2.2.2]
+  · change (recvCfg _ _ _ v 0 d (d + Δ) store store store _ 7).nodes v = _
+    simp [(f 7).2.2.2.2.2]
   · -- Only `v` is up, and its record holds the block from its send on.
     intro u l hl
     by_cases same : v = u
     · subst same
-      have held : (x.cfg 7).nodes v =
+      have held : (x.cfg 8).nodes v =
           some ⟨⟨store, {.block signed}⟩, ⟨store, {.block signed}⟩⟩ := by
-        change (recvCfg _ _ _ v 0 d (d + Δ) store store store _ 7).nodes v = _
-        simp [(f 7).2.2.2.2.2]
+        change (recvCfg _ _ _ v 0 d (d + Δ) store store store _ 8).nodes v = _
+        simp [(f 8).2.2.2.2.2]
       rw [held] at hl
       cases hl
       exact Set.mem_singleton _
-    · exact absurd hl (by rw [show (x.cfg 7).nodes u = none from ((f 7).2.2.1 u same).1]; simp)
-  · change (recvCfg _ _ _ v 0 d (d + Δ) store store store _ 7).clock v = _
-    simp [(f 7).2.2.2.2.1]
+    · exact absurd hl (by rw [show (x.cfg 8).nodes u = none from ((f 8).2.2.1 u same).1]; simp)
+  · change (recvCfg _ _ _ v 0 d (d + Δ) store store store _ 8).clock v = _
+    simp [(f 8).2.2.2.2.1]
   · -- Each state the validator holds is the anchor's store, and no other validator is up.
     intro k u l hl
     by_cases same : v = u
