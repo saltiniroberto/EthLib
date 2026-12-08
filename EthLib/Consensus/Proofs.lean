@@ -182,6 +182,7 @@ public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectObligations
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectObserved
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectPins
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectProjection
+public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectProposes
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectQuorum
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectReads
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectRootDuties

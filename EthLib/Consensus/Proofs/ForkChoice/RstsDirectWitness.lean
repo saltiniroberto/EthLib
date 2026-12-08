@@ -4,6 +4,7 @@ public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectWitnessRuns
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectBlockDelivery
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectDelivery
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectObligations
+public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectProposes
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectTime
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectStore
 public import Mathlib.Data.FinEnum
@@ -669,6 +670,179 @@ private theorem proposal_stores {anchorState : BeaconState preset fork}
       tickedDependent, tickedDependent⟩,
     notHeld, takenOk, Store.onBlock_sameClock takenOk, by simp [takenBlocks], unique, silent⟩
 
+section RunProposesLemmas
+
+variable {checks : SignatureChecks} {anchorState : BeaconState preset fork}
+  {anchorBlock : BeaconBlock preset fork} {assignment : Assignment preset} {genesisTimeMs : UInt64}
+  {anchor : Store preset fork}
+
+/-- A slot in `[1, 2)` is slot one. -/
+private theorem slot_eq_one {slot : Slot} (lo : (1 : Slot) ≤ slot) (hi : slot < 2) : slot = 1 := by
+  have low := UInt64.le_iff_toNat_le.mp lo
+  have high := UInt64.lt_iff_toNat_lt.mp hi
+  exact UInt64.toNat_inj.mp (by simp at low high ⊢; omega)
+
+/-- A run meets `Proposes 1 2` when the first part of the duty holds of `v` at slot one.
+
+No other validator ever comes online on it.
+
+Every block a tick puts on its wire is a proposal, and one per slot. -/
+private theorem proposes_of_slotOne
+    {x : Exec (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs
+      anchor)} {v : ValidatorIndex}
+    (duty : ∀ slot start, (1 : Slot) ≤ slot → slot < 2 →
+      computeTimeAtSlotMs config genesisTimeMs slot = .ok start →
+      ∃ n l, ProposeAt x v slot start.toNat n l)
+    (others : ∀ u, u ≠ v → ∀ k, (x.cfg k).nodes u = none)
+    (one : ∀ u n m (signed other : SignedBeaconBlock preset fork), SendsBlock x u n signed →
+      SendsBlock x u m other → signed.message.slot = other.message.slot → signed = other)
+    (only : ∀ u n (signed : SignedBeaconBlock preset fork), SendsBlock x u n signed →
+      ∃ slot time l, ProposalAt x u slot time n l signed) :
+    Proposes 1 2 x := by
+  refine ⟨?_, fun u n m signed other hs ho same => one u n m signed other hs.1 ho.1 same,
+    fun u n signed hs => only u n signed hs.1⟩
+  intro u slot start lo hi ok m t₀ online _ _
+  by_cases same : u = v
+  · subst same
+    exact duty slot start lo hi ok
+  · exact absurd (others u same (m + 1)) online.2.1
+
+/-- The duty to propose in slot one holds on the run where an honest validator proposes there. -/
+private theorem upRun_proposes {store ticked : Store preset fork} {A : Finset ValidatorIndex}
+    {v : ValidatorIndex} {d : ℕ} {signed : SignedBeaconBlock preset fork} (hv : v ∉ A)
+    (later : 0 < d)
+    (moves : (honestForkChoice config checks sources anchorState anchorBlock assignment
+      genesisTimeMs).Moves v d ∅ store ticked)
+    (sends : (honestForkChoice config checks sources anchorState anchorBlock assignment
+      genesisTimeMs).Sends v d ∅ ticked (.block signed))
+    (startOk : computeTimeAtSlotMs config genesisTimeMs 1 = .ok d.toUInt64)
+    (round : d.toUInt64.toNat = d) (notUp : store.timeMs.toNat ≠ d)
+    (proposal : ProposalAt (upRun (honestForkChoice config checks sources anchorState anchorBlock
+        assignment genesisTimeMs) (fun _ => store) A v 0 d ticked (.block signed) hv later moves
+        sends) v 1 d 4 ⟨⟨ticked, ∅⟩, ⟨ticked, ∅⟩⟩ signed) :
+    let x := upRun (honestForkChoice config checks sources anchorState anchorBlock assignment
+      genesisTimeMs) (fun _ => store) A v 0 d ticked (.block signed) hv later moves sends
+    Proposes 1 2 x := by
+  intro x
+  have f := fun n => upCfg_fields (P := honestForkChoice config checks sources anchorState
+    anchorBlock assignment genesisTimeMs) (start := fun _ => store) (A := A) (v := v) (t₀ := 0)
+    (d := d) (s₁ := ticked) (m := .block signed) n
+  refine proposes_of_slotOne ?_ (fun u ne k => ((f k).2.2.2.1 u (Ne.symm ne)).1) ?_ ?_
+  · intro slot start lo hi ok
+    obtain rfl := slot_eq_one lo hi
+    rw [startOk, Except.ok.injEq] at ok
+    subst ok
+    rw [round]
+    refine ⟨4, _, proposal.known, proposal.atTime, proposal.genesis, proposal.upToDate, ?_,
+      fun _ => ⟨signed, proposal⟩⟩
+    intro k lt lk known clock upToDate
+    change (upCfg _ _ _ v 0 d ticked _ k).nodes v = _ at known
+    change (upCfg _ _ _ v 0 d ticked _ k).clock v = _ at clock
+    rw [(f k).2.2.2.2.2.2] at known
+    rw [(f k).2.2.2.2.2.1] at clock
+    match k, lt with
+    | 0, _ => simp at known
+    | 1, _ => simp at known
+    | 2, _ => simp at clock; omega
+    | 3, _ =>
+      simp only [show ¬ (3 ≤ 1) by omega, show 3 ≤ 3 by omega, ite_false, ite_true,
+        Option.some.injEq] at known
+      subst known
+      exact notUp upToDate.1
+  · intro u n m one other sent sent' _
+    obtain ⟨-, e, he, msg⟩ := sent
+    obtain ⟨-, e', he', msg'⟩ := sent'
+    obtain ⟨-, rfl⟩ := upRun_sent_new he
+    obtain ⟨-, rfl⟩ := upRun_sent_new he'
+    simp only [Addressed.sign, Message.block.injEq] at msg msg'
+    rw [← msg, ← msg']
+  · intro u n one sent
+    obtain ⟨tick, e, he, msg⟩ := sent
+    obtain ⟨rfl, rfl⟩ := upRun_sent_new he
+    simp only [Addressed.sign, Message.block.injEq] at msg
+    subst msg
+    have : u = v := by
+      have := upRun_send (P := honestForkChoice config checks sources anchorState anchorBlock
+        assignment genesisTimeMs) (start := fun _ => store) (hv := hv) (later := later)
+        (moves := moves) (sends := sends)
+      rw [this.1] at tick
+      exact (Action.tick.inj tick).symm
+    subst this
+    exact ⟨1, d, _, proposal⟩
+
+/-- The duty to propose in slot one holds on the run where an honest validator proposes there.
+
+Its block is then delivered to it, and it ticks again later in the slot. -/
+private theorem recvRun_proposes {store ticked taken caught : Store preset fork}
+    {A : Finset ValidatorIndex} {v : ValidatorIndex} {d L : ℕ}
+    {signed : SignedBeaconBlock preset fork} (hv : v ∉ A) (later : 0 < d) (early : d < L)
+    (moves : (honestForkChoice config checks sources anchorState anchorBlock assignment
+      genesisTimeMs).Moves v d ∅ store ticked)
+    (sends : (honestForkChoice config checks sources anchorState anchorBlock assignment
+      genesisTimeMs).Sends v d ∅ ticked (.block signed))
+    (takes : (honestForkChoice config checks sources anchorState anchorBlock assignment
+      genesisTimeMs).Moves v d {.block signed} ticked taken)
+    (last : (honestForkChoice config checks sources anchorState anchorBlock assignment
+      genesisTimeMs).Moves v L {.block signed} taken caught ∨ caught = taken)
+    (startOk : computeTimeAtSlotMs config genesisTimeMs 1 = .ok d.toUInt64)
+    (round : d.toUInt64.toNat = d) (notUp : store.timeMs.toNat ≠ d)
+    (proposal : ProposalAt (recvRun (honestForkChoice config checks sources anchorState
+        anchorBlock assignment genesisTimeMs) (fun _ => store) A v 0 d L ticked taken caught
+        (.block signed) hv later early moves sends takes last) v 1 d 4 ⟨⟨ticked, ∅⟩, ⟨ticked, ∅⟩⟩
+        signed) :
+    let x := recvRun (honestForkChoice config checks sources anchorState anchorBlock assignment
+      genesisTimeMs) (fun _ => store) A v 0 d L ticked taken caught (.block signed) hv later early
+      moves sends takes last
+    Proposes 1 2 x := by
+  intro x
+  have f := fun n => recvCfg_fields (P := honestForkChoice config checks sources anchorState
+    anchorBlock assignment genesisTimeMs) (start := fun _ => store) (A := A) (v := v) (t₀ := 0)
+    (d := d) (L := L) (s₁ := ticked) (s₂ := taken) (s₃ := caught) (m := .block signed) n
+  refine proposes_of_slotOne ?_ (fun u ne k => ((f k).2.2.1 u (Ne.symm ne)).1) ?_ ?_
+  · intro slot start lo hi ok
+    obtain rfl := slot_eq_one lo hi
+    rw [startOk, Except.ok.injEq] at ok
+    subst ok
+    rw [round]
+    refine ⟨4, _, proposal.known, proposal.atTime, proposal.genesis, proposal.upToDate, ?_,
+      fun _ => ⟨signed, proposal⟩⟩
+    intro k lt lk known clock upToDate
+    change (recvCfg _ _ _ v 0 d L ticked taken caught _ k).nodes v = _ at known
+    change (recvCfg _ _ _ v 0 d L ticked taken caught _ k).clock v = _ at clock
+    rw [(f k).2.2.2.2.2] at known
+    rw [(f k).2.2.2.2.1] at clock
+    match k, lt with
+    | 0, _ => simp at known
+    | 1, _ => simp at known
+    | 2, _ => simp at clock; omega
+    | 3, _ =>
+      simp only [show ¬ (3 ≤ 1) by omega, show 3 ≤ 3 by omega, ite_false, ite_true,
+        Option.some.injEq] at known
+      subst known
+      exact notUp upToDate.1
+  · intro u n m one other sent sent' _
+    obtain ⟨-, e, he, msg⟩ := sent
+    obtain ⟨-, e', he', msg'⟩ := sent'
+    obtain ⟨-, rfl⟩ := recvRun_sent_new he
+    obtain ⟨-, rfl⟩ := recvRun_sent_new he'
+    simp only [Addressed.sign, Message.block.injEq] at msg msg'
+    rw [← msg, ← msg']
+  · intro u n one sent
+    obtain ⟨tick, e, he, msg⟩ := sent
+    obtain ⟨rfl, rfl⟩ := recvRun_sent_new he
+    simp only [Addressed.sign, Message.block.injEq] at msg
+    subst msg
+    have : u = v := by
+      have := recvRun_send (P := honestForkChoice config checks sources anchorState anchorBlock
+        assignment genesisTimeMs) (start := fun _ => store) (hv := hv) (later := later)
+        (early := early) (moves := moves) (sends := sends) (takes := takes) (last := last)
+      rw [this.1] at tick
+      exact (Action.tick.inj tick).symm
+    subst this
+    exact ⟨1, d, _, proposal⟩
+
+end RunProposesLemmas
+
 /-- An honest proposer has a run where it proposes, takes its block, receives it and ticks at `L`.
 
 The proposer comes online at time zero, and proposes at the start of slot one.
@@ -705,6 +879,7 @@ private theorem exists_takes_execution_direct {anchorState : BeaconState preset 
       Prompt x (store.genesisTimeMs.toNat + config.SLOT_DURATION_MS.toNat) ∧
       (∃ o t₀, ComesOnlineAt x signed.message.proposerIndex o t₀ ∧ t₀ + ΔW ≤ L) ∧
       Votes 0 x ∧
+      Proposes 1 2 x ∧
       (∃ l, (x.cfg 4).nodes signed.message.proposerIndex = some l ∧
         IsProposer config .acceptAll l.st.state 1 signed.message.proposerIndex ∧
         ProposalAt x signed.message.proposerIndex 1
@@ -820,9 +995,14 @@ private theorem exists_takes_execution_direct {anchorState : BeaconState preset 
       some ⟨⟨caught, {.block signed}⟩, ⟨caught, {.block signed}⟩⟩ := by
     change (recvCfg _ _ _ v 0 start L ticked taken caught _ 9).nodes v = _
     simp [(f 9).2.2.2.2.2]
+  have notUp : store.timeMs.toNat ≠ start := by
+    have := UInt64.lt_iff_toNat_lt.mp slots
+    simp at this
+    omega
   refine ⟨x, fun k => (f k).1, recvRun_delivery positive 0 ΔW, recvRun_clockAtTime,
     recvRun_actsWithinSkew, recvRun_noCrashDuring, ?_, ?_, ⟨1, 0, recvRun_comesOnlineAt, by omega⟩,
-    ?_, ⟨_, known, names, proposal⟩, by change recvStamp 0 start L 5 = _; simp [recvStamp],
+    ?_, (recvRun_proposes notMem later early moves sends takes (.inl last) startOk round notUp
+      proposal), ⟨_, known, names, proposal⟩, by change recvStamp 0 start L 5 = _; simp [recvStamp],
     fun k l hl => (reachable_direct x (fun _ => .anchor anchored) k v l hl).1, rfl,
     recvRun_restartsBefore (by
       change ((0 + ΔW : ℕ) : ℝ) ≤ ((L + (1 - 1) : ℕ) : ℝ)
@@ -936,6 +1116,8 @@ theorem exists_proposes_execution_direct {anchorState : BeaconState preset fork}
         t₀ + ΔW ≤ store.genesisTimeMs.toNat + config.SLOT_DURATION_MS.toNat) ∧
       -- The duty to vote is met: no validator has one that is asked.
       Votes 0 x ∧
+      -- The proposer does its duty to propose in slot one.
+      Proposes 1 2 x ∧
       -- The proposal is a delay after the restart.
       RestartsBefore x 0 ΔW 4 signed.message.proposerIndex ∧
       -- At its fifth step the proposer's store names it, and the step is its proposal of slot one.
@@ -1000,8 +1182,13 @@ theorem exists_proposes_execution_direct {anchorState : BeaconState preset fork}
         rw [← hashed]
         exact notHeld
       accepted := ⟨taken, takenOk⟩ }
+  have notUp : store.timeMs.toNat ≠ start := by
+    have := UInt64.lt_iff_toNat_lt.mp slots
+    simp at this
+    omega
   refine ⟨x, fun k => (f k).1, upRun_delivery 0 Δ ΔW, upRun_clockAtTime, upRun_actsWithinSkew,
     upRun_noCrashDuring, ?_, ?_, ⟨1, 0, upRun_comesOnlineAt, by omega⟩, ?_,
+    (upRun_proposes notMem later moves sends startOk round notUp proposal),
     upRun_restartsBefore (by omega) (.inr rfl), ⟨_, known, names, proposal⟩,
     fun k l hl => (reachable_direct x (fun _ => .anchor anchored) k v l hl).1⟩
   · -- The only send is the block of `v`, whose statements are its own.
@@ -1117,7 +1304,7 @@ theorem exists_synchronous_receiver_execution_direct {anchorState : BeaconState 
               (computeEpochAtSlot preset 1) = .ok dependent := by
   have short : Δ < config.SLOT_DURATION_MS.toNat :=
     Nat.lt_trans fast (UInt64.lt_iff_toNat_lt.mp inSlot)
-  obtain ⟨x, adv, delivery, hclock, hacts, crash, unforgeable, -, online, votes,
+  obtain ⟨x, adv, delivery, hclock, hacts, crash, unforgeable, -, online, votes, -,
     ⟨l, -, -, proposal⟩, sent, -, acts, restarts, received, clock, l₀, known, upToDate,
       accepted, unique, onDependent⟩ :=
     exists_takes_execution_direct (L := store.genesisTimeMs.toNat +
