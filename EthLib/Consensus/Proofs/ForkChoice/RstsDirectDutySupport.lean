@@ -559,12 +559,6 @@ private theorem isAncestor_getHead_of_duty_epoch_core_direct
     -- The counted voters' window starts `ΔW` before `lo`, at most the first time and `since`.
     {lo : ℕ} (loFirst : lo ≤ first) (loSince : lo ≤ since) (loRoom : ΔW ≤ lo)
     {block : BeaconBlock preset fork}
-    -- Each up-to-date honest head read right after a tick at the time is above the block's parent.
-    (parentSafe : ∀ u n l head, x.lbl n = .tick u → RestartsBefore x 0 ΔW n u →
-      (x.cfg (n + 1)).nodes u = some l → (x.cfg (n + 1)).clock u = some time →
-      UpToDate config checks sources time l.st.view l.st.state →
-      l.st.state.getHead config = .ok head →
-      l.st.state.isAncestor head ⟨block.parentRoot, .pending⟩ = .ok true)
     -- The receiver came online by the first time.
     {w : ValidatorIndex} {m t₀ : ℕ} (online : ComesOnlineAt x w m t₀) (started : t₀ ≤ first)
     -- The receiver is read right after a tick, after its restarts by the catch-up bound.
@@ -615,7 +609,9 @@ private theorem isAncestor_getHead_of_duty_epoch_core_direct
               ∀ deadline, IsAttestationDeadline fork config genesisTimeMs slot deadline →
                 ∃ i, (x.cfg i).clock v = some deadline ∧ (x.cfg i).nodes v ≠ none ∧
                   v ∉ (x.cfg i).crashed)})
-    (headOk : lk.st.state.getHead config = .ok head) :
+    (headOk : lk.st.state.getHead config = .ok head)
+    -- The receiver's head is above the block's parent.
+    (parentAbove : lk.st.state.isAncestor head ⟨block.parentRoot, .pending⟩ = .ok true) :
     lk.st.state.isAncestor head ⟨root, .pending⟩ = .ok true ∨ HonestCollision x time := by
   by_cases collision : HonestCollision x time
   · exact .inr collision
@@ -630,8 +626,6 @@ private theorem isAncestor_getHead_of_duty_epoch_core_direct
     (anchorParent w (k + 1) lk time receiverKnown receiverClock le_rfl)
   have rootFinal := (rootFinal_or_justified_covers_direct x anchored anchorSlot chain
     receiverKnown receiverClock le_rfl lower known tree coverage).resolve_left covered
-  have parentAbove := parentSafe w k lk head acts restarts receiverKnown receiverClock upToDate
-    headOk
   have parentRead := parentAbove
   unfold Store.isAncestor at parentRead
   simp only [bind_ok_iff] at parentRead
@@ -812,12 +806,13 @@ theorem isAncestor_getHead_of_duty_epoch_direct
   isAncestor_getHead_of_duty_epoch_core_direct pos delivery hclock hacts relays unforgeable noCut
     slots admitted fits prompt anchored anchorSlot anchorBoundary
     (finalized_prefix_of_chain_direct x anchored sound slots anchorSlot chain inHorizon) nonzero
-    anchorParent safe loFirst loSince loRoom parentSafe online started acts restarts receiverKnown
+    anchorParent safe loFirst loSince loRoom online started acts restarts receiverKnown
     receiverClock
     upToDate known stateOk
     (justified_registry_within_limit_direct x anchored sound slots anchorSlot inHorizon room
       receiverKnown receiverClock le_rfl stateOk)
     tree coverage margin headOk
+    (parentSafe w k lk head acts restarts receiverKnown receiverClock upToDate headOk)
 
 open Framework.RealStsMulticastMultisetLog Classical in
 /-- An honest duty majority of an epoch keeps a later receiver's head above the root.
@@ -860,12 +855,6 @@ theorem isAncestor_getHead_of_duty_epoch_or_accountable_direct
     -- The counted voters' window starts `ΔW` before `lo`, at most the first time and `since`.
     {lo : ℕ} (loFirst : lo ≤ first) (loSince : lo ≤ since) (loRoom : ΔW ≤ lo)
     {block : BeaconBlock preset fork}
-    -- Each up-to-date honest head read right after a tick at the time is above the block's parent.
-    (parentSafe : ∀ u n l head, x.lbl n = .tick u → RestartsBefore x 0 ΔW n u →
-      (x.cfg (n + 1)).nodes u = some l → (x.cfg (n + 1)).clock u = some time →
-      UpToDate config checks sources time l.st.view l.st.state →
-      l.st.state.getHead config = .ok head →
-      l.st.state.isAncestor head ⟨block.parentRoot, .pending⟩ = .ok true)
     -- The receiver came online by the first time.
     {w : ValidatorIndex} {m t₀ : ℕ} (online : ComesOnlineAt x w m t₀) (started : t₀ ≤ first)
     -- The receiver is read right after a tick, after its restarts by the catch-up bound.
@@ -914,7 +903,9 @@ theorem isAncestor_getHead_of_duty_epoch_or_accountable_direct
               ∀ deadline, IsAttestationDeadline fork config genesisTimeMs slot deadline →
                 ∃ i, (x.cfg i).clock v = some deadline ∧ (x.cfg i).nodes v ≠ none ∧
                   v ∉ (x.cfg i).crashed)})
-    (headOk : lk.st.state.getHead config = .ok head) :
+    (headOk : lk.st.state.getHead config = .ok head)
+    -- The receiver's head is above the block's parent.
+    (parentAbove : lk.st.state.isAncestor head ⟨block.parentRoot, .pending⟩ = .ok true) :
     (lk.st.state.isAncestor head ⟨root, .pending⟩ = .ok true ∨ HonestCollision x time) ∨
     -- Otherwise one honest validator's justified root misses its earlier finalized root.
     --
@@ -927,12 +918,12 @@ theorem isAncestor_getHead_of_duty_epoch_or_accountable_direct
     chain | evidence
   · exact .inl (isAncestor_getHead_of_duty_epoch_core_direct pos delivery hclock hacts relays
       unforgeable noCut slots admitted fits prompt anchored anchorSlot anchorBoundary chain nonzero
-      anchorParent safe loFirst loSince loRoom parentSafe online started acts restarts receiverKnown
+      anchorParent safe loFirst loSince loRoom online started acts restarts receiverKnown
       receiverClock
       upToDate known stateOk
       (justified_registry_within_limit_direct x anchored sound slots anchorSlot inHorizon room
         receiverKnown receiverClock le_rfl stateOk)
-      tree coverage margin headOk)
+      tree coverage margin headOk parentAbove)
   · exact .inr evidence
 
 end EthLib.Consensus.Models.Network.Direct
