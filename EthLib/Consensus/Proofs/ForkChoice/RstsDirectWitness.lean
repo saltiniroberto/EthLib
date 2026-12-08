@@ -20,11 +20,11 @@ import all EthLib.Consensus.Proofs.ForkChoice.HonestProposal
 /-!
 # Proofs: runs of the rsts framework that meet the premises of the end results on runs
 
-Honest validators that vote, propose and receive have runs that meet the premises on runs.
+Honest validators that vote, propose, receive or run the fork choice have such runs.
 
 The premises are those of the end results stated directly on runs of the rsts framework.
 
-In each run one honest validator acts, and every other validator is corrupted from the start.
+In each run one honest validator acts, and no other validator is ever up.
 
 The validator comes online at time zero, and its clock moves on before it acts.
 -/
@@ -1128,5 +1128,102 @@ theorem exists_synchronous_receiver_execution_direct {anchorState : BeaconState 
     restarts, ?_, l₀, _, known, clock, by omega, upToDate, accepted, unique, onDependent⟩
   rw [sent, received, max_eq_left (by positivity)]
   exact_mod_cast le_rfl
+
+/-! ## A run where an honest validator sends a block to the fork choice -/
+
+/-- Honest validators that run the fork choice have a run where one sends a block and holds it.
+
+The validator comes online at time zero, then ticks to its own store at the store's time.
+
+It sends the block, moves again with the block in its record, receives it and ticks later.
+
+Every validator of `A` is corrupted from the start. No message carries a signed statement. -/
+theorem exists_forkChoice_execution_direct {ν κ : Type} [DecidableEq ν]
+    {anchorState : BeaconState preset fork} {anchorBlock : BeaconBlock preset fork}
+    (checks : SignatureChecks) (sources : BlockSources preset fork) {store : Store preset fork}
+    (slots : 0 < config.SLOT_DURATION_MS)
+    (anchored : getForkchoiceStore config anchorState anchorBlock = .ok store)
+    {A : Finset ν} {v : ν} (honest : v ∉ A) (signed : SignedBeaconBlock preset fork) {Δ : ℕ}
+    (positive : 0 < Δ)
+    -- The store's time is after time zero, when the validator comes online.
+    (timeLater : 0 < store.timeMs.toNat)
+    -- The delay after a restart is at most the store's time.
+    {ΔW : ℕ} (room : ΔW ≤ store.timeMs.toNat) :
+    ∃ x : Exec ((forkChoice config checks sources (fun _ => (∅ : Set (ν × κ)))
+        fun _ _ _ _ m => m = .block signed).toRsts fun _ => store),
+      -- Every validator of `A` is corrupted from the start.
+      (∀ k, (x.cfg k).adv = A) ∧
+      -- The run meets the delivery for every GST, one shared clock and no crash during a reaction.
+      (∀ GST, Delivery x GST Δ ΔW) ∧ ClockAtTime x.toObservedRun ∧
+      ActsWithinSkew 0 x.toObservedRun ∧ NoCrashDuring x.toObservedRun ∧
+      -- The validator comes online a delay after a restart before the store's time.
+      (∃ o t₀, ComesOnlineAt x v o t₀ ∧ t₀ + ΔW ≤ store.timeMs.toNat) ∧
+      -- At its fifth step it ticks at the store's time and puts the block on the wire.
+      x.lbl 4 = .tick v ∧
+      (⟨.block signed, .all⟩ : Addressed ν (Message preset fork)).sign v ∈
+        (x.cfg (4 + 1)).sent - (x.cfg 4).sent ∧
+      (x.cfg 4).clock v = some store.timeMs.toNat ∧
+      -- Its sixth step is a tick, a delay after its restart, from a record that holds the block.
+      --
+      -- There it moves to its own store again.
+      x.lbl 5 = .tick v ∧ RestartsBefore x 0 ΔW 5 v ∧
+      (x.cfg 5).nodes v =
+        some ⟨⟨store, {.block signed}⟩, ⟨store, {.block signed}⟩⟩ ∧
+      (x.cfg (5 + 1)).nodes v =
+        some ⟨⟨store, {.block signed}⟩, ⟨store, {.block signed}⟩⟩ ∧
+      -- After the delivery, every validator that is up holds the block, at the store's time.
+      (∀ u l, (x.cfg 7).nodes u = some l → .block signed ∈ l.st.view) ∧
+      (x.cfg 7).clock v = some store.timeMs.toNat ∧
+      -- Every store that is up is the anchor's store, so it stays reachable.
+      ∀ k u l, (x.cfg k).nodes u = some l →
+        l.st.state = store ∧ Store.Reachable config anchorState anchorBlock l.st.state := by
+  set d := store.timeMs.toNat with dDef
+  have moves : Handles config checks sources d ∅ store store := Handles.tick_anchor slots anchored ∅
+  have takes : Handles config checks sources d {.block signed} store store :=
+    Handles.tick_anchor slots anchored _
+  have early : d < d + Δ := by omega
+  let x := recvRun (forkChoice config checks sources (fun _ => (∅ : Set (ν × κ)))
+    fun _ _ _ _ m => m = .block signed) (fun _ => store) A v 0 d (d + Δ) store store store
+    (.block signed) honest timeLater early moves rfl takes (.inr rfl)
+  have f := fun n => recvCfg_fields (P := forkChoice config checks sources
+    (fun _ => (∅ : Set (ν × κ))) fun _ _ _ _ m => m = .block signed) (start := fun _ => store)
+    (A := A) (v := v) (t₀ := 0) (d := d) (L := d + Δ) (s₁ := store) (s₂ := store) (s₃ := store)
+    (m := .block signed) n
+  obtain ⟨atTick, atSend, atClock⟩ := recvRun_send (P := forkChoice config checks sources
+    (fun _ => (∅ : Set (ν × κ))) fun _ _ _ _ m => m = .block signed) (start := fun _ => store)
+    (hv := honest) (later := timeLater) (early := early) (moves := moves) (sends := rfl)
+    (takes := takes) (last := .inr rfl)
+  refine ⟨x, fun k => (f k).1, fun GST => recvRun_delivery positive GST ΔW, recvRun_clockAtTime,
+    recvRun_actsWithinSkew, recvRun_noCrashDuring, ⟨1, 0, recvRun_comesOnlineAt, by omega⟩,
+    atTick, atSend, atClock, rfl,
+    recvRun_restartsBefore (by
+      change ((0 + ΔW : ℕ) : ℝ) ≤ ((d : ℕ) : ℝ)
+      exact_mod_cast (by omega)), ?_, ?_, ?_, ?_, ?_⟩
+  · change (recvCfg _ _ _ v 0 d (d + Δ) store store store _ 5).nodes v = _
+    simp [(f 5).2.2.2.2.2]
+  · change (recvCfg _ _ _ v 0 d (d + Δ) store store store _ 6).nodes v = _
+    simp [(f 6).2.2.2.2.2]
+  · -- Only `v` is up, and its record holds the block from its send on.
+    intro u l hl
+    by_cases same : v = u
+    · subst same
+      have held : (x.cfg 7).nodes v =
+          some ⟨⟨store, {.block signed}⟩, ⟨store, {.block signed}⟩⟩ := by
+        change (recvCfg _ _ _ v 0 d (d + Δ) store store store _ 7).nodes v = _
+        simp [(f 7).2.2.2.2.2]
+      rw [held] at hl
+      cases hl
+      exact Set.mem_singleton _
+    · exact absurd hl (by rw [show (x.cfg 7).nodes u = none from ((f 7).2.2.1 u same).1]; simp)
+  · change (recvCfg _ _ _ v 0 d (d + Δ) store store store _ 7).clock v = _
+    simp [(f 7).2.2.2.2.1]
+  · -- Each state the validator holds is the anchor's store, and no other validator is up.
+    intro k u l hl
+    by_cases same : v = u
+    · subst same
+      change (recvCfg _ _ _ v 0 d (d + Δ) store store store _ k).nodes v = _ at hl
+      rw [(f k).2.2.2.2.2] at hl
+      split_ifs at hl <;> cases hl <;> exact ⟨rfl, .anchor anchored⟩
+    · exact absurd hl (by rw [show (x.cfg k).nodes u = none from ((f k).2.2.1 u same).1]; simp)
 
 end EthLib.Consensus.Models.Network.Direct
