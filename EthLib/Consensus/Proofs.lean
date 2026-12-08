@@ -197,6 +197,7 @@ public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectViews
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectVoteDelivery
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectWalkCover
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectWindows
+public import EthLib.Consensus.Proofs.ForkChoice.RstsDirectWitnessRuns
 public import EthLib.Consensus.Proofs.ForkChoice.RstsDuties
 public import EthLib.Consensus.Proofs.ForkChoice.RstsNodes
 public import EthLib.Consensus.Proofs.ForkChoice.RstsPremises
