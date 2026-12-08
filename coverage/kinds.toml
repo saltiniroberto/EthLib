@@ -108,6 +108,8 @@ refinement = [
   "EthLib.Consensus.Proofs.ForkChoice.RstsDirectProjection",
   # The duty to run the fast confirmation rule, on rsts runs.
   "EthLib.Consensus.Proofs.ForkChoice.RstsDirectConfirms",
+  # A run where an honest validator votes and runs the fast confirmation rule, on rsts runs.
+  "EthLib.Consensus.Proofs.ForkChoice.RstsDirectWitnessConfirming",
   # The justification and finality of the state transition against Casper FFG and the stake.
   "EthLib.Consensus.Proofs.Transition.FfgFinality",
   "EthLib.Consensus.Proofs.Transition.FfgFinalityChain",
