@@ -74,13 +74,11 @@ private theorem arrival_of_record_before_direct
       boundaryBefore same⟩
 
 open Framework.RealStsMulticastMultisetLog in
-/-- An honest vote whose head supports a root is recorded by an up-to-date receiver.
+/-- A receiver up to date with its record before its tick records an honest vote supporting a root.
 
 Otherwise its justified checkpoint descends from the root, or bounded honest stores collide.
 
 The receiver is read right after a tick in the next slot or later, and is up at the next slot start.
-
-The receiver's store right after its tick is up to date with its record before it.
 
 It is restarted long enough before its ticks at slot starts after `since`, up to the next one. -/
 theorem latest_rank_of_voteAt_direct

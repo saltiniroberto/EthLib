@@ -197,8 +197,7 @@ theorem known_before_tick_direct
   exact ⟨l₀, hl⟩
 
 open Framework.RealStsMulticastMultisetLog in
-/-- A store right after a tick, up to date with the record right before it, is fully up to date at
-one of the two steps.
+/-- A store up to date with its record before a tick is fully up to date at the tick or after it.
 
 Either the tick kept the record, and the store is up to date with it right after the tick.
 
@@ -248,8 +247,7 @@ theorem reading_of_record_before_direct
       view_mono_of_nodes x (Nat.le_succ n) callerBefore callerKnown⟩
 
 open Framework.RealStsMulticastMultisetLog in
-/-- The run premise `BlocksAdmitted` at a receiver whose store right after its tick is up to date
-with its record before it.
+/-- The run premise `BlocksAdmitted` at a receiver up to date with its record before its tick.
 
 It is read right after the tick if the tick kept the record, at the tick if it kept the store. -/
 theorem blocksAdmitted_of_record_before_direct
@@ -660,8 +658,7 @@ theorem ProposalAt.mem_view_direct
   rwa [carries] at seen
 
 open Framework.RealStsMulticastMultisetLog in
-/-- Under delivery, a receiver whose store is up to date with its record before its tick records an
-honest vote it accepts.
+/-- Under delivery, a receiver up to date with its record before its tick records a vote it accepts.
 
 The receiver reads the same indexed attestation and does not count the signer as an equivocator.
 
