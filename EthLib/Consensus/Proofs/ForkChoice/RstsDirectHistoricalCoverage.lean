@@ -80,9 +80,11 @@ theorem honestHeadsCover_of_viableAt_direct
     {u : ValidatorIndex}
     -- The caller is read right after a tick of its own, after its restarts by the catch-up bound.
     {n : ℕ} (callerTick : x.lbl n = .tick u) (callerRestarts : RestartsBefore x 0 ΔW n u)
-    {lu : Local _ _ _} (callerKnown : (x.cfg (n + 1)).nodes u = some lu) {tu : ℕ}
+    {lu₀ lu : Local _ _ _} (callerBefore : (x.cfg n).nodes u = some lu₀)
+    (callerKnown : (x.cfg (n + 1)).nodes u = some lu) {tu : ℕ}
     (callerClock : (x.cfg (n + 1)).clock u = some tu)
-    (callerUpToDate : UpToDate config checks sources tu lu.st.view lu.st.state)
+    -- Its store right after the tick is up to date with its record right before it.
+    (callerUpToDate : UpToDate config checks sources tu lu₀.st.view lu.st.state)
     {block : BeaconBlock preset fork}
     (membership : VotersInHeadWindow x block.parentRoot tu time)
     {head root : Root} {source : BeaconState preset fork}
@@ -425,11 +427,11 @@ theorem honestHeadsCover_of_viableAt_direct
           (fun v s c d a' b' m' t' o'' st le => votes v s c d a' b' m' t' o'' st (le.trans high))
           fits (Prompt.of_le_direct prompt high)
           (fun w' k l' t' a' b' c' => windows w' k l' t' a' b' (c'.trans high))
-          anchored sound anchorSlot anchorBoundary callerTick callerRestarts callerKnown callerClock
-          callerUpToDate headNode slotOk beginOk timeEq blockOk parentOk sourceOk boostOk firstOk
-          lastOk beforeOk maximumOk parentParticipantsOk registry aligned increment supportOk
-          discountOk adversaryOk margin low (sourceReads.of_le_direct high) firstTimeOk loFirst
-          loSince loRoom (high.trans windowEnd) reserveAt
+          anchored sound anchorSlot anchorBoundary callerTick callerRestarts callerBefore
+          callerKnown callerClock callerUpToDate headNode slotOk beginOk timeEq blockOk parentOk
+          sourceOk boostOk firstOk lastOk beforeOk maximumOk parentParticipantsOk registry aligned
+          increment supportOk discountOk adversaryOk margin low (sourceReads.of_le_direct high)
+          firstTimeOk loFirst loSince loRoom (high.trans windowEnd) reserveAt
           (fun w' k l' t' a' b' c' => bounded w' k l' t' a' b' (c'.trans high))
           (fun w' k l' t' a' b' c' => roots w' k l' t' a' b' (c'.trans high))
           (fun w' k l' t' st a' b' c' => unslashed w' k l' t' st a' b' (c'.trans high))
@@ -553,9 +555,11 @@ theorem honestHeadsCover_of_historical_anchor_direct
     {u : ValidatorIndex}
     -- The caller is read right after a tick of its own, after its restarts by the catch-up bound.
     {n : ℕ} (callerTick : x.lbl n = .tick u) (callerRestarts : RestartsBefore x 0 ΔW n u)
-    {lu : Local _ _ _} (callerKnown : (x.cfg (n + 1)).nodes u = some lu) {tu : ℕ}
+    {lu₀ lu : Local _ _ _} (callerBefore : (x.cfg n).nodes u = some lu₀)
+    (callerKnown : (x.cfg (n + 1)).nodes u = some lu) {tu : ℕ}
     (callerClock : (x.cfg (n + 1)).clock u = some tu)
-    (callerUpToDate : UpToDate config checks sources tu lu.st.view lu.st.state)
+    -- Its store right after the tick is up to date with its record right before it.
+    (callerUpToDate : UpToDate config checks sources tu lu₀.st.view lu.st.state)
     {block : BeaconBlock preset fork}
     -- A voter activated at its vote's target two epochs after the parent is assumed in the window.
     (newVoters : NewlyActiveVotersInHeadWindow x block.parentRoot tu time)
@@ -676,8 +680,8 @@ theorem honestHeadsCover_of_historical_anchor_direct
       HistoricalDirectSafetyEvidence x pre time :=
   honestHeadsCover_of_viableAt_direct pos delivery hclock hacts relays unforgeable noCut slots
     minLookahead maxLookahead ring admitted half votes fits prompt windows anchored sound
-    anchorSlot anchorBoundary anchorGenesis callerTick callerRestarts callerKnown callerClock
-    callerUpToDate
+    anchorSlot anchorBoundary anchorGenesis callerTick callerRestarts callerBefore callerKnown
+    callerClock callerUpToDate
     (votersInHeadWindow_of_newlyActive_direct x anchored (UInt64.le_of_eq anchorSlot)
       fit.positive minLookahead maxLookahead ring newVoters)
     headNode slotOk beginOk timeEq blockOk parentOk sourceOk boostOk firstOk lastOk beforeOk
@@ -747,9 +751,11 @@ theorem honestHeadsCover_of_signed_justification_direct
     {u : ValidatorIndex}
     -- The caller is read right after a tick of its own, after its restarts by the catch-up bound.
     {n : ℕ} (callerTick : x.lbl n = .tick u) (callerRestarts : RestartsBefore x 0 ΔW n u)
-    {lu : Local _ _ _} (callerKnown : (x.cfg (n + 1)).nodes u = some lu) {tu : ℕ}
+    {lu₀ lu : Local _ _ _} (callerBefore : (x.cfg n).nodes u = some lu₀)
+    (callerKnown : (x.cfg (n + 1)).nodes u = some lu) {tu : ℕ}
     (callerClock : (x.cfg (n + 1)).clock u = some tu)
-    (callerUpToDate : UpToDate config checks sources tu lu.st.view lu.st.state)
+    -- Its store right after the tick is up to date with its record right before it.
+    (callerUpToDate : UpToDate config checks sources tu lu₀.st.view lu.st.state)
     {block : BeaconBlock preset fork}
     -- A voter activated at its vote's target two epochs after the parent is assumed in the window.
     (newVoters : NewlyActiveVotersInHeadWindow x block.parentRoot tu time)
@@ -894,8 +900,8 @@ theorem honestHeadsCover_of_signed_justification_direct
     exact read
   exact honestHeadsCover_of_viableAt_direct pos delivery hclock hacts relays unforgeable noCut
     slots minLookahead maxLookahead ring admitted half votes fits prompt windows anchored sound
-    anchorSlot anchorBoundary anchorGenesis callerTick callerRestarts callerKnown callerClock
-    callerUpToDate
+    anchorSlot anchorBoundary anchorGenesis callerTick callerRestarts callerBefore callerKnown
+    callerClock callerUpToDate
     (votersInHeadWindow_of_newlyActive_direct x anchored (UInt64.le_of_eq anchorSlot)
       positive minLookahead maxLookahead ring newVoters)
     headNode slotOk beginOk timeEq blockOk parentOk sourceOk boostOk firstOk lastOk beforeOk
@@ -957,9 +963,11 @@ theorem honestHeadsCover_of_byzantine_bound_direct
     {u : ValidatorIndex}
     -- The caller is read right after a tick of its own, after its restarts by the catch-up bound.
     {n : ℕ} (callerTick : x.lbl n = .tick u) (callerRestarts : RestartsBefore x 0 ΔW n u)
-    {lu : Local _ _ _} (callerKnown : (x.cfg (n + 1)).nodes u = some lu) {tu : ℕ}
+    {lu₀ lu : Local _ _ _} (callerBefore : (x.cfg n).nodes u = some lu₀)
+    (callerKnown : (x.cfg (n + 1)).nodes u = some lu) {tu : ℕ}
     (callerClock : (x.cfg (n + 1)).clock u = some tu)
-    (callerUpToDate : UpToDate config checks sources tu lu.st.view lu.st.state)
+    -- Its store right after the tick is up to date with its record right before it.
+    (callerUpToDate : UpToDate config checks sources tu lu₀.st.view lu.st.state)
     {block : BeaconBlock preset fork}
     -- A voter activated at its vote's target two epochs after the parent is assumed in the window.
     (newVoters : NewlyActiveVotersInHeadWindow x block.parentRoot tu time)
@@ -1120,8 +1128,8 @@ theorem honestHeadsCover_of_byzantine_bound_direct
   exact honestHeadsCover_of_signed_justification_direct pos delivery hclock hacts relays
     unforgeable noCut slots minLookahead maxLookahead ring preGloas admitted half votes fits
     prompt windows anchored sound anchorSlot anchorBoundary anchorGenesis callerTick
-    callerRestarts callerKnown callerClock callerUpToDate newVoters headNode slotOk beginOk
-    timeEq blockOk parentOk sourceOk boostOk firstOk lastOk beforeOk maximumOk
+    callerRestarts callerBefore callerKnown callerClock callerUpToDate newVoters headNode slotOk
+    beginOk timeEq blockOk parentOk sourceOk boostOk firstOk lastOk beforeOk maximumOk
     parentParticipantsOk registry aligned increment supportOk discountOk adversaryOk margin
     callerTime sourceReads firstTimeOk parentTimeOk sinceParent loFirst loSince loRoom reserve
     referenceKnown referenceClock referenceTime referenceUpToDate referenceSlotOk finishOk

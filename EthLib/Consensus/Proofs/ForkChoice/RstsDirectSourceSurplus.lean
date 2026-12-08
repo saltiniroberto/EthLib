@@ -77,7 +77,8 @@ private theorem latest_rank_of_signed_direct
       w ∉ (x.cfg i).crashed)
     -- The receiver is read right after a tick at or after the next slot start.
     {k : ℕ} (acts : x.lbl k = .tick w) (restarts : RestartsBefore x 0 ΔW k w)
-    {lk : Local _ _ _} (receiverKnown : (x.cfg (k + 1)).nodes w = some lk)
+    {lk₀ lk : Local _ _ _} (receiverBefore : (x.cfg k).nodes w = some lk₀)
+    (receiverKnown : (x.cfg (k + 1)).nodes w = some lk)
     (receiverClock : (x.cfg (k + 1)).clock w = some time)
     (boundaryLe : nextTime.toNat ≤ time)
     -- It is restarted long enough before its ticks at slot starts after `since`.
@@ -85,7 +86,8 @@ private theorem latest_rank_of_signed_direct
     -- The next slot start is after `since`.
     {since : ℕ} (restartsAt : RestartsFromSlots x 0 ΔW w since time)
     (sinceLt : since < nextTime.toNat)
-    (upToDate : UpToDate config checks sources time lk.st.view lk.st.state)
+    -- Its store right after the tick is up to date with its record right before it.
+    (upToDate : UpToDate config checks sources time lk₀.st.view lk.st.state)
     (honest : v ∉ (x.cfg k).adv)
     {root : Root} {rootBlock : BeaconBlock preset fork}
     (known : lk.st.state.blocks[root]? = some rootBlock)
@@ -202,10 +204,8 @@ private theorem latest_rank_of_signed_direct
   rcases latest_rank_of_voteAt_direct pos delivery hclock hacts relays unforgeable noCut slots
       admitted fits prompt anchored anchorSlot anchorBoundary chain nonzero vote committees nextOk
       slotTimeOk nextTimeOk deadlineOk online (started deadline deadlineOk) upAt acts
-      restarts (known_before_tick_direct x acts).choose_spec receiverKnown receiverClock boundaryLe
-      (restartsAt.mono le_rfl boundaryLe) sinceLt
-      (store_upToDate_with_record_before_of_after_direct x
-        (known_before_tick_direct x acts).choose_spec receiverKnown upToDate) honest
+      restarts receiverBefore receiverKnown receiverClock boundaryLe
+      (restartsAt.mono le_rfl boundaryLe) sinceLt upToDate honest
       known supports
       (fun k' lk' tk' le known' clock' _ current =>
         (rootFinal k' lk' tk' le known' clock' current).imp_left (Or.imp_right headFits)) with
@@ -248,9 +248,11 @@ private theorem receiver_origins_fresh_direct
     {u w v : ValidatorIndex}
     -- The caller is read right after a tick of its own, after its restarts by the catch-up bound.
     {n : ℕ} (callerTick : x.lbl n = .tick u) (callerRestarts : RestartsBefore x 0 ΔW n u)
-    {lu : Local _ _ _} (callerKnown : (x.cfg (n + 1)).nodes u = some lu) {tu : ℕ}
+    {lu₀ lu : Local _ _ _} (callerBefore : (x.cfg n).nodes u = some lu₀)
+    (callerKnown : (x.cfg (n + 1)).nodes u = some lu) {tu : ℕ}
     (callerClock : (x.cfg (n + 1)).clock u = some tu) (callerTime : tu ≤ time)
-    (callerUpToDate : UpToDate config checks sources tu lu.st.view lu.st.state)
+    -- Its store right after the tick is up to date with its record right before it.
+    (callerUpToDate : UpToDate config checks sources tu lu₀.st.view lu.st.state)
     {slot : Slot} {begin : UInt64}
     (beginOk : computeTimeAtSlotMs config genesisTimeMs slot = .ok begin)
     (timeEq : tu = begin.toNat)
@@ -439,7 +441,7 @@ private theorem receiver_origins_fresh_direct
         rw [startOk, Except.ok.injEq] at startOk''
         subst start'
         omega)
-      upAt callerTick callerRestarts callerKnown callerClock nextLeCaller
+      upAt callerTick callerRestarts callerBefore callerKnown callerClock nextLeCaller
       callerRestartsAt nextAfter callerUpToDate honest historicalFound signerKnown
       signerClock signerBefore.le signerHistorical signerDescends
       (fun k' lk' tk' le known' _ _ => .inl (.inl (fitsHistorical k' le lk' known'))) with
@@ -484,9 +486,11 @@ private theorem caller_supporter_reaches_direct
     {u w v : ValidatorIndex}
     -- The caller is read right after a tick of its own, after its restarts by the catch-up bound.
     {n : ℕ} (callerTick : x.lbl n = .tick u) (callerRestarts : RestartsBefore x 0 ΔW n u)
-    {lu : Local _ _ _} (callerKnown : (x.cfg (n + 1)).nodes u = some lu) {tu : ℕ}
+    {lu₀ lu : Local _ _ _} (callerBefore : (x.cfg n).nodes u = some lu₀)
+    (callerKnown : (x.cfg (n + 1)).nodes u = some lu) {tu : ℕ}
     (callerClock : (x.cfg (n + 1)).clock u = some tu) (callerTime : tu ≤ time)
-    (callerUpToDate : UpToDate config checks sources tu lu.st.view lu.st.state)
+    -- Its store right after the tick is up to date with its record right before it.
+    (callerUpToDate : UpToDate config checks sources tu lu₀.st.view lu.st.state)
     {slot : Slot} {begin : UInt64}
     (slotOk : lu.st.state.getCurrentSlot config = .ok slot)
     (beginOk : computeTimeAtSlotMs config genesisTimeMs slot = .ok begin)
@@ -602,8 +606,11 @@ private theorem caller_supporter_reaches_direct
       admitted votes fits prompt anchored anchorSlot anchorBoundary chain nonzero honestN
       (view_subset_sentOf x callerKnown seen) signed nextOk nextTimeOk receiverOnline
       (fun d dOk => receiverStarted _ d voteFromBlock dOk) upAt receiverTick
-      receiverRestarts receiverKnown receiverClock (by omega) receiverRestartsAt
-      (slot_start_lt_next slots blockTimeOk voteFromBlock nextOk nextTimeOk) upToDate honestLater
+      receiverRestarts (known_before_tick_direct x receiverTick).choose_spec receiverKnown
+      receiverClock (by omega) receiverRestartsAt
+      (slot_start_lt_next slots blockTimeOk voteFromBlock nextOk nextTimeOk)
+      (store_upToDate_with_record_before_of_after_direct x
+        (known_before_tick_direct x receiverTick).choose_spec receiverKnown upToDate) honestLater
       known callerKnown callerClock callerTime found
       voteDescends
       (fun k' lk' tk' le known' clock' current =>
@@ -682,9 +689,9 @@ private theorem caller_supporter_reaches_direct
       historicalBelow
   rcases receiver_origins_fresh_direct pos delivery hclock hacts relays unforgeable noCut slots
       admitted votes fits prompt anchored sound anchorSlot anchorBoundary chain nonzero absent
-      callerTick callerRestarts callerKnown callerClock callerTime callerUpToDate beginOk timeEq
-      headOk historicalFound headHistorical callerEpochOk near epochStartOk epochStartTimeOk
-      historyCovers callerOnline callerStarted callerUp callerRestartsAt
+      callerTick callerRestarts callerBefore callerKnown callerClock callerTime callerUpToDate
+      beginOk timeEq headOk historicalFound headHistorical callerEpochOk near epochStartOk
+      epochStartTimeOk historyCovers callerOnline callerStarted callerUp callerRestartsAt
       honest originCondition latest origin.targetEpoch voteAbove greater receiverTick honestLater
       receiverKnown
     with allFresh | collision
@@ -731,9 +738,11 @@ private theorem caller_parent_voter_reaches_direct
     {u w v : ValidatorIndex}
     -- The caller is read right after a tick of its own, after its restarts by the catch-up bound.
     {n : ℕ} (callerTick : x.lbl n = .tick u) (callerRestarts : RestartsBefore x 0 ΔW n u)
-    {lu : Local _ _ _} (callerKnown : (x.cfg (n + 1)).nodes u = some lu) {tu : ℕ}
+    {lu₀ lu : Local _ _ _} (callerBefore : (x.cfg n).nodes u = some lu₀)
+    (callerKnown : (x.cfg (n + 1)).nodes u = some lu) {tu : ℕ}
     (callerClock : (x.cfg (n + 1)).clock u = some tu) (callerTime : tu ≤ time)
-    (callerUpToDate : UpToDate config checks sources tu lu.st.view lu.st.state)
+    -- Its store right after the tick is up to date with its record right before it.
+    (callerUpToDate : UpToDate config checks sources tu lu₀.st.view lu.st.state)
     {slot : Slot} {begin : UInt64}
     (slotOk : lu.st.state.getCurrentSlot config = .ok slot)
     (beginOk : computeTimeAtSlotMs config genesisTimeMs slot = .ok begin)
@@ -937,9 +946,12 @@ private theorem caller_parent_voter_reaches_direct
       admitted votes fits prompt anchored anchorSlot anchorBoundary chain nonzero honestN
       (view_subset_sentOf x callerKnown seen) signed nextOk nextTimeOk receiverOnline
       (fun d dOk => receiverStarted _ d votedLe dOk) upAt receiverTick
-      receiverRestarts receiverKnown receiverClock (by omega) receiverRestartsAt
+      receiverRestarts (known_before_tick_direct x receiverTick).choose_spec receiverKnown
+      receiverClock (by omega) receiverRestartsAt
       (slot_start_lt_next slots parentStartOk votedLe nextOk nextTimeOk)
-      upToDate honestLater parentKnown callerKnown callerClock callerTime
+      (store_upToDate_with_record_before_of_after_direct x
+        (known_before_tick_direct x receiverTick).choose_spec receiverKnown upToDate) honestLater
+      parentKnown callerKnown callerClock callerTime
       parentFound (by rw [votedRoot]; exact Store.isAncestor_self parentFound)
       (fun k' lk' tk' le known' clock' current =>
         (parentCases k' lk' tk' le known' clock' current).imp_right fun covers =>
@@ -1048,9 +1060,9 @@ private theorem caller_parent_voter_reaches_direct
       historicalBelow
   rcases receiver_origins_fresh_direct pos delivery hclock hacts relays unforgeable noCut slots
       admitted votes fits prompt anchored sound anchorSlot anchorBoundary chain nonzero absent
-      callerTick callerRestarts callerKnown callerClock callerTime callerUpToDate beginOk timeEq
-      headOk historicalFound headHistorical callerEpochOk near epochStartOk epochStartTimeOk
-      historyCovers callerOnline callerStarted callerUp callerRestartsAt
+      callerTick callerRestarts callerBefore callerKnown callerClock callerTime callerUpToDate
+      beginOk timeEq headOk historicalFound headHistorical callerEpochOk near epochStartOk
+      epochStartTimeOk historyCovers callerOnline callerStarted callerUp callerRestartsAt
       honest originCondition latest origin.targetEpoch voteAbove greater receiverTick honestLater
       receiverKnown
     with allFresh | collision
@@ -1405,9 +1417,11 @@ theorem source_surplus_or_historical_evidence_with_direct
     {u : ValidatorIndex}
     -- The caller is read right after a tick of its own, after its restarts by the catch-up bound.
     {n : ℕ} (callerTick : x.lbl n = .tick u) (callerRestarts : RestartsBefore x 0 ΔW n u)
-    {lu : Local _ _ _} (callerKnown : (x.cfg (n + 1)).nodes u = some lu) {tu : ℕ}
+    {lu₀ lu : Local _ _ _} (callerBefore : (x.cfg n).nodes u = some lu₀)
+    (callerKnown : (x.cfg (n + 1)).nodes u = some lu) {tu : ℕ}
     (callerClock : (x.cfg (n + 1)).clock u = some tu)
-    (callerUpToDate : UpToDate config checks sources tu lu.st.view lu.st.state)
+    -- Its store right after the tick is up to date with its record right before it.
+    (callerUpToDate : UpToDate config checks sources tu lu₀.st.view lu.st.state)
     {head root : Root} {source : BeaconState preset fork}
     {slot first last beforeBlock : Slot} {block parent : BeaconBlock preset fork}
     {parentParticipants : Std.TreeSet ValidatorIndex} {boost maximum : Gwei}
@@ -1811,8 +1825,8 @@ theorem source_surplus_or_historical_evidence_with_direct
     obtain ⟨supporter, honest⟩ := Finset.mem_filter.mp member
     exact Finset.mem_filter.mpr ⟨main (caller_supporter_reaches_direct pos delivery hclock hacts
       relays unforgeable noCut slots admitted votes fits prompt anchored sound anchorSlot
-      anchorBoundary family roots absent callerTick callerRestarts callerKnown callerClock
-      callerTime callerUpToDate slotOk beginOk timeEq headOk found parentFound
+      anchorBoundary family roots absent callerTick callerRestarts callerBefore callerKnown
+      callerClock callerTime callerUpToDate slotOk beginOk timeEq headOk found parentFound
       callerHeadDescends historicalFound historicalBelow callerEpochOk historicalNear
       epochStartOk epochStartTimeOk historyCovers rootCovers callerOnline callerStarted callerUp
       callerRestartsAt receiverTick receiverRestarts receiverKnown
@@ -1836,9 +1850,9 @@ theorem source_surplus_or_historical_evidence_with_direct
     obtain ⟨voter, honest⟩ := Finset.mem_filter.mp member
     rcases caller_parent_voter_reaches_direct pos delivery hclock hacts relays unforgeable noCut
         slots ring admitted votes fits prompt windows anchored sound anchorSlot anchorBoundary
-        family roots absent callerTick callerRestarts callerKnown callerClock callerTime
-        callerUpToDate slotOk beginOk timeEq headOk lastOk found parentFound callerHeadDescends
-        historicalFound historicalBelow callerEpochOk historicalNear epochStartOk
+        family roots absent callerTick callerRestarts callerBefore callerKnown callerClock
+        callerTime callerUpToDate slotOk beginOk timeEq headOk lastOk found parentFound
+        callerHeadDescends historicalFound historicalBelow callerEpochOk historicalNear epochStartOk
         epochStartTimeOk historyCovers rootCovers callerOnline callerStarted callerUp
         callerRestartsAt receiverTick receiverRestarts receiverKnown
         receiverClock upToDate known finality receiverHeadOk receiverParent currentOk

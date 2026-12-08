@@ -57,7 +57,8 @@ private theorem upAtSlotStarts_of_receiverUp_direct (slots : 0 < config.SLOT_DUR
     (slotOk : lu.st.state.getCurrentSlot config = .ok slot)
     (beginOk : computeTimeAtSlotMs config genesisTimeMs slot = .ok begin)
     (timeEq : tu = begin.toNat)
-    (callerReady : UpToDate config checks sources tu lu.st.view lu.st.state)
+    {view : Set (Message preset fork)}
+    (callerReady : UpToDate config checks sources tu view lu.st.state)
     (ready : UpToDate config checks sources time lw.st.view lw.st.state)
     (currentOk : lw.st.state.getCurrentSlot config = .ok current)
     (parentStartOk : computeTimeAtSlotMs config genesisTimeMs parentSlot = .ok parentStart)
@@ -127,9 +128,11 @@ theorem source_surplus_or_historical_evidence_direct
     {u : ValidatorIndex}
     -- The caller is read right after a tick of its own, after its restarts by the catch-up bound.
     {n : ℕ} (callerTick : x.lbl n = .tick u) (callerRestarts : RestartsBefore x 0 ΔW n u)
-    {lu : Local _ _ _} (callerKnown : (x.cfg (n + 1)).nodes u = some lu) {tu : ℕ}
+    {lu₀ lu : Local _ _ _} (callerBefore : (x.cfg n).nodes u = some lu₀)
+    (callerKnown : (x.cfg (n + 1)).nodes u = some lu) {tu : ℕ}
     (callerClock : (x.cfg (n + 1)).clock u = some tu)
-    (callerUpToDate : UpToDate config checks sources tu lu.st.view lu.st.state)
+    -- Its store right after the tick is up to date with its record right before it.
+    (callerUpToDate : UpToDate config checks sources tu lu₀.st.view lu.st.state)
     {head root : Root} {source : BeaconState preset fork}
     {slot first last beforeBlock : Slot} {block parent : BeaconBlock preset fork}
     {parentParticipants : Std.TreeSet ValidatorIndex} {boost maximum : Gwei}
@@ -293,11 +296,11 @@ theorem source_surplus_or_historical_evidence_direct
     (time := windowLast) (begin := begin) (by omega) orderedW
   exact source_surplus_or_historical_evidence_with_direct pos delivery hclock hacts relays
     unforgeable noCut slots positive minLookahead maxLookahead ring admitted half votes fits prompt
-    windows anchored sound anchorSlot anchorBoundary callerTick callerRestarts callerKnown
-    callerClock callerUpToDate headNode slotOk beginOk timeEq blockOk parentOk sourceOk boostOk
-    firstOk lastOk beforeOk maximumOk parentParticipantsOk registry aligned increment supportOk
-    discountOk adversaryOk margin callerTime sourceReads firstTimeOk loFirst loSince room windowEnd
-    reserve bounded
+    windows anchored sound anchorSlot anchorBoundary callerTick callerRestarts callerBefore
+    callerKnown callerClock callerUpToDate headNode slotOk beginOk timeEq blockOk parentOk sourceOk
+    boostOk firstOk lastOk beforeOk maximumOk parentParticipantsOk registry aligned increment
+    supportOk discountOk adversaryOk margin callerTime sourceReads firstTimeOk loFirst loSince room
+    windowEnd reserve bounded
     roots unslashed ceiling parameters genesis pre heldEarly enough terminal rootCovers headDescends
     historicalBelow callerEpochOk historicalEpochOk near epochStartOk epochStartTimeOk loEpoch
     historyCovers callerOnline callerStarted callerUp callerRestartsAt
@@ -337,9 +340,11 @@ theorem isAncestor_getHead_of_historical_anchor_with_direct
     {u : ValidatorIndex}
     -- The caller is read right after a tick of its own, after its restarts by the catch-up bound.
     {n : ℕ} (callerTick : x.lbl n = .tick u) (callerRestarts : RestartsBefore x 0 ΔW n u)
-    {lu : Local _ _ _} (callerKnown : (x.cfg (n + 1)).nodes u = some lu) {tu : ℕ}
+    {lu₀ lu : Local _ _ _} (callerBefore : (x.cfg n).nodes u = some lu₀)
+    (callerKnown : (x.cfg (n + 1)).nodes u = some lu) {tu : ℕ}
     (callerClock : (x.cfg (n + 1)).clock u = some tu)
-    (callerUpToDate : UpToDate config checks sources tu lu.st.view lu.st.state)
+    -- Its store right after the tick is up to date with its record right before it.
+    (callerUpToDate : UpToDate config checks sources tu lu₀.st.view lu.st.state)
     {head root : Root} {source : BeaconState preset fork}
     {slot first last beforeBlock : Slot} {block parent : BeaconBlock preset fork}
     {parentParticipants : Std.TreeSet ValidatorIndex} {boost maximum : Gwei}
@@ -501,11 +506,11 @@ theorem isAncestor_getHead_of_historical_anchor_with_direct
     (time := windowLast) (begin := begin) (by omega) orderedW
   have sourceResult := source_surplus_or_historical_evidence_with_direct pos delivery hclock hacts
     relays unforgeable noCut slots positive minLookahead maxLookahead ring admitted half votes fits
-    prompt windows anchored sound anchorSlot anchorBoundary callerTick callerRestarts callerKnown
-    callerClock callerUpToDate headNode slotOk beginOk timeEq blockOk parentOk sourceOk boostOk
-    firstOk lastOk beforeOk maximumOk parentParticipantsOk registry aligned increment supportOk
-    discountOk adversaryOk margin callerTime sourceReads firstTimeOk loFirst loSince room windowEnd
-    reserve bounded
+    prompt windows anchored sound anchorSlot anchorBoundary callerTick callerRestarts callerBefore
+    callerKnown callerClock callerUpToDate headNode slotOk beginOk timeEq blockOk parentOk sourceOk
+    boostOk firstOk lastOk beforeOk maximumOk parentParticipantsOk registry aligned increment
+    supportOk discountOk adversaryOk margin callerTime sourceReads firstTimeOk loFirst loSince room
+    windowEnd reserve bounded
     roots unslashed ceiling parameters genesis pre heldEarly enough terminal rootCovers headDescends
     historicalBelow callerEpochOk historicalEpochOk near epochStartOk epochStartTimeOk loEpoch
     historyCovers callerOnline callerStarted callerUp callerRestartsAt
@@ -567,9 +572,11 @@ theorem isAncestor_getHead_of_historical_anchor_direct
     {u : ValidatorIndex}
     -- The caller is read right after a tick of its own, after its restarts by the catch-up bound.
     {n : ℕ} (callerTick : x.lbl n = .tick u) (callerRestarts : RestartsBefore x 0 ΔW n u)
-    {lu : Local _ _ _} (callerKnown : (x.cfg (n + 1)).nodes u = some lu) {tu : ℕ}
+    {lu₀ lu : Local _ _ _} (callerBefore : (x.cfg n).nodes u = some lu₀)
+    (callerKnown : (x.cfg (n + 1)).nodes u = some lu) {tu : ℕ}
     (callerClock : (x.cfg (n + 1)).clock u = some tu)
-    (callerUpToDate : UpToDate config checks sources tu lu.st.view lu.st.state)
+    -- Its store right after the tick is up to date with its record right before it.
+    (callerUpToDate : UpToDate config checks sources tu lu₀.st.view lu.st.state)
     {head root : Root} {source : BeaconState preset fork}
     {slot first last beforeBlock : Slot} {block parent : BeaconBlock preset fork}
     {parentParticipants : Std.TreeSet ValidatorIndex} {boost maximum : Gwei}
@@ -713,11 +720,11 @@ theorem isAncestor_getHead_of_historical_anchor_direct
       HistoricalDirectSafetyEvidence x pre time := by
   exact isAncestor_getHead_of_historical_anchor_with_direct pos delivery hclock hacts relays
     unforgeable noCut slots positive minLookahead maxLookahead ring admitted half votes fits prompt
-    windows anchored sound anchorSlot anchorBoundary callerTick callerRestarts callerKnown
-    callerClock callerUpToDate headNode slotOk beginOk timeEq blockOk parentOk sourceOk boostOk
-    firstOk lastOk beforeOk maximumOk parentParticipantsOk registry aligned increment supportOk
-    discountOk adversaryOk margin callerTime sourceReads firstTimeOk loFirst loSince room windowEnd
-    reserve bounded
+    windows anchored sound anchorSlot anchorBoundary callerTick callerRestarts callerBefore
+    callerKnown callerClock callerUpToDate headNode slotOk beginOk timeEq blockOk parentOk sourceOk
+    boostOk firstOk lastOk beforeOk maximumOk parentParticipantsOk registry aligned increment
+    supportOk discountOk adversaryOk margin callerTime sourceReads firstTimeOk loFirst loSince room
+    windowEnd reserve bounded
     roots unslashed ceiling parameters genesis pre heldEarly enough terminal rootCovers headDescends
     historicalBelow callerEpochOk historicalEpochOk near epochStartOk epochStartTimeOk loEpoch
     historyCovers callerOnline callerStarted callerUp callerRestartsAt
