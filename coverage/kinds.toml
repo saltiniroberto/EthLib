@@ -99,6 +99,8 @@ refinement = [
   # The call invariant of a run of calls, and the root of its last call on later heads, on rsts runs.
   "EthLib.Consensus.Proofs.ForkChoice.RstsDirectCallInvariant",
   # Two runs of the rsts framework where one validator comes online, ticks, sends and receives.
+  # Runs of honest validators that meet the premises of the end results on rsts runs.
+  "EthLib.Consensus.Proofs.ForkChoice.RstsDirectWitness",
   "EthLib.Consensus.Proofs.ForkChoice.RstsDirectWitnessRuns",
   # The justification and finality of the state transition against Casper FFG and the stake.
   "EthLib.Consensus.Proofs.Transition.FfgFinality",
