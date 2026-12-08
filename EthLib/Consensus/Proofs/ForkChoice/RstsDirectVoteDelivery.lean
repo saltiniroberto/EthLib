@@ -59,14 +59,16 @@ theorem VoteAt.recorded_at_slot_direct
       checkAttestationCommittees targetState attestation = .ok ())
     -- The receiver is read right after a tick, after its restarts by the catch-up bound.
     (acts : x.lbl arrival = .tick w) (restarts : RestartsBefore x 0 ΔW arrival w)
-    {lw : Local _ _ _} (receiverKnown : (x.cfg (arrival + 1)).nodes w = some lw) {ta : ℕ}
+    {lw₀ lw : Local _ _ _} (receiverBefore : (x.cfg arrival).nodes w = some lw₀)
+    (receiverKnown : (x.cfg (arrival + 1)).nodes w = some lw) {ta : ℕ}
     (receiverClock : (x.cfg (arrival + 1)).clock w = some ta)
     (currentOk : lw.st.state.getCurrentSlot config = .ok current)
     (recent : attestation.data.target.epoch = computeEpochAtSlot preset current ∨
       attestation.data.target.epoch = saturatingSub (computeEpochAtSlot preset current) 1)
     (past : attestation.data.slot < current)
     (late : max (x.stamp (n + 1)) 0 + (ΔR + Δ) ≤ x.stamp (arrival + 1))
-    (upToDate : UpToDate config checks sources ta lw.st.view lw.st.state)
+    -- Its store right after the tick is up to date with its record right before it.
+    (upToDate : UpToDate config checks sources ta lw₀.st.view lw.st.state)
     (counted : v ∉ lw.st.state.equivocatingIndices)
     -- The later step is a tick of the receiver too, after its restarts by the catch-up bound.
     --
@@ -100,7 +102,8 @@ theorem VoteAt.recorded_at_slot_direct
       HonestCollision x last := by
     by_cases gloas : .glamsterdam ≤ fork
     · rcases vote.validatePayloadVote_or_collision_direct pos delivery hclock hacts relays gloas
-          (anchorSlot gloas) anchored acts restarts receiverKnown receiverClock late arrivalBound
+          (anchorSlot gloas) anchored acts restarts receiverBefore receiverKnown receiverClock late
+          arrivalBound
           (fun _ _ mem accepted => upToDate.2 _ (.envelope mem accepted) ▸
             Store.onExecutionPayloadEnvelope_verified accepted) votedKnown with checked | collision
       · exact vote.accepted_at_slot_of_payloadVote_direct anchored committees receiverKnown
@@ -113,8 +116,9 @@ theorem VoteAt.recorded_at_slot_direct
   rcases accepted with ⟨⟨after, accepted⟩, reads⟩ | collision
   swap
   · exact .inr collision
-  exact .inl (vote.recorded_of_le_direct pos delivery acts restarts voteLate receiverKnown
-    receiverClock upToDate accepted reads counted later endpointActs endpointRestarts endpointKnown)
+  exact .inl (vote.recorded_of_le_direct pos delivery acts restarts voteLate receiverBefore
+    receiverKnown receiverClock upToDate accepted reads counted later endpointActs endpointRestarts
+    endpointKnown)
 
 open Framework.RealStsMulticastMultisetLog in
 /-- A delivered duty is recorded and retained at the next slot, or bounded honest stores collide.
@@ -142,11 +146,13 @@ theorem VoteAt.recorded_at_next_slot_direct
     (nextOk : addChecked slot 1 = .ok next)
     -- The receiver is read right after a tick, after its restarts by the catch-up bound.
     (acts : x.lbl arrival = .tick w) (restarts : RestartsBefore x 0 ΔW arrival w)
-    {lw : Local _ _ _} (receiverKnown : (x.cfg (arrival + 1)).nodes w = some lw) {ta : ℕ}
+    {lw₀ lw : Local _ _ _} (receiverBefore : (x.cfg arrival).nodes w = some lw₀)
+    (receiverKnown : (x.cfg (arrival + 1)).nodes w = some lw) {ta : ℕ}
     (receiverClock : (x.cfg (arrival + 1)).clock w = some ta)
     (currentOk : lw.st.state.getCurrentSlot config = .ok next)
     (late : max (x.stamp (n + 1)) 0 + (ΔR + Δ) ≤ x.stamp (arrival + 1))
-    (upToDate : UpToDate config checks sources ta lw.st.view lw.st.state)
+    -- Its store right after the tick is up to date with its record right before it.
+    (upToDate : UpToDate config checks sources ta lw₀.st.view lw.st.state)
     (counted : v ∉ lw.st.state.equivocatingIndices)
     -- The later step is a tick of the receiver too, after its restarts by the catch-up bound.
     --
@@ -170,7 +176,7 @@ theorem VoteAt.recorded_at_next_slot_direct
     simp only [UInt64.toNat_one] at sum
     omega)
   exact vote.recorded_at_slot_direct pos delivery hclock hacts relays anchorSlot anchored
-    committees acts restarts receiverKnown receiverClock currentOk
+    committees acts restarts receiverBefore receiverKnown receiverClock currentOk
     ((epoch.trans (congrArg (computeEpochAtSlot preset) dataSlot).symm) ▸
       epoch_recent_at_next_slot (dataSlot ▸ nextOk))
     past late upToDate counted later endpointActs endpointRestarts endpointKnown arrivalBound
@@ -265,7 +271,10 @@ theorem VoteAt.latest_signed_at_slot_direct
   -- Delayed admission delivers that block to the receiver.
   rcases blocks_of_partiallySynchronous_of_anchorSlot_direct x pos delivery hclock hacts relays
       (fun _ => UInt64.le_of_eq anchorSlot) admitted anchored vote.known acts restarts
-      receiverKnown receiverClock late₀ jBound fixed known (dataRoot ▸ headKnown) compat with
+      (known_before_tick_direct x acts).choose_spec receiverKnown receiverClock late₀ jBound
+      (store_upToDate_with_record_before_of_after_direct x
+        (known_before_tick_direct x acts).choose_spec receiverKnown fixed)
+      known (dataRoot ▸ headKnown) compat with
     ⟨votedKnown, -⟩ | collision
   swap
   · exact .inr collision
@@ -286,9 +295,12 @@ theorem VoteAt.latest_signed_at_slot_direct
     honestAfter (x.adv_mono (Nat.succ_le_succ later) (equivocatingIndices_honest_direct x
       unforgeable noCut slots (fun _ => by simp [anchorEmpty]) (j + 1) receiverKnown v member))
   rcases vote.recorded_at_slot_direct pos delivery hclock hacts relays
-      (fun _ => UInt64.le_of_eq anchorSlot) anchored committees acts restarts receiverKnown
+      (fun _ => UInt64.le_of_eq anchorSlot) anchored committees acts restarts
+      (known_before_tick_direct x acts).choose_spec receiverKnown
       receiverClock current (by rw [dataEpoch]; exact recent) (by rw [dataSlot]; exact past) late
-      fixed counted later laterActs laterRestarts laterKnown jBound votedKnown
+      (store_upToDate_with_record_before_of_after_direct x
+        (known_before_tick_direct x acts).choose_spec receiverKnown fixed)
+      counted later laterActs laterRestarts laterKnown jBound votedKnown
       (by rw [dataSlot]; exact notFuture) receiverRead with
     ⟨latest, latestOk, rank⟩ | collision
   swap

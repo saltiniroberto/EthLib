@@ -702,8 +702,11 @@ private theorem late_previous_receiver_source_direct
   push_cast at late
   obtain ⟨headHeld, -⟩ := (blocks_of_partiallySynchronous_of_anchorSlot_direct x pos delivery
     hclock hacts relays (fun _ => UInt64.le_of_eq anchorSlot) admitted anchorStore callerKnown
-    receiverTick receiverRestarts receiverKnown receiverClock (by simpa using late) receiverBound
-    ready finalizedKnown headKnown finalRead).resolve_right
+    receiverTick receiverRestarts (known_before_tick_direct x receiverTick).choose_spec
+    receiverKnown receiverClock (by simpa using late) receiverBound
+    (store_upToDate_with_record_before_of_after_direct x
+      (known_before_tick_direct x receiverTick).choose_spec receiverKnown ready)
+    finalizedKnown headKnown finalRead).resolve_right
     (not_honestCollision_of_agree_direct agree)
   have headAboveW := Store.isAncestor_of_same_blocks reachedW oneBlock callerFound
     (reachedU.anchorSlot_le (UInt64.le_of_eq anchorSlot) callerFound) ⟨_, headHeld⟩ headAbove

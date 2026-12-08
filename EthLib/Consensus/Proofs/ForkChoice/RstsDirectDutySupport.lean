@@ -146,10 +146,13 @@ theorem mem_supportersOf_of_duty_interval_core_direct
       admitted fits prompt anchored anchorSlot anchorBoundary chain nonzero vote committees
       nextSlotOk slotTimeOk followingTimeOk deadlineOk online (started.trans firstLe)
       (upAt slot followingSlot followingTime beginLe slotLt nextSlotOk followingTimeOk)
-      acts restarts receiverKnown receiverClock boundaryLe
+      acts restarts (known_before_tick_direct x acts).choose_spec receiverKnown receiverClock
+      boundaryLe
       (restartsAt.mono le_rfl
         (next_slot_start_le slotLt nextSlotOk followingTimeOk endTimeOk))
-      (slot_start_lt_next slots beginTimeOk beginLe nextSlotOk followingTimeOk) upToDate
+      (slot_start_lt_next slots beginTimeOk beginLe nextSlotOk followingTimeOk)
+      (store_upToDate_with_record_before_of_after_direct x
+        (known_before_tick_direct x acts).choose_spec receiverKnown upToDate)
       honest known
       (fun head headOk => safe deadline firstLe (by omega) v n l deadline head vote.known
         vote.atTime rfl

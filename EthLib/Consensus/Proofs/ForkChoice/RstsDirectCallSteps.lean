@@ -804,7 +804,10 @@ theorem rootHeld_of_honest_vote_direct (pre : Run config checks g ⟨fork, ancho
       linarith
     obtain ⟨found, -⟩ := (blocks_of_partiallySynchronous_of_anchorSlot_direct x pos delivery
       hclock hacts relays (fun _ => anchorLe) admitted anchorStore signerKnown acts restarts
-      receiverKnown receiverClock (by exact_mod_cast delay) within current finalizedKnown
+      (known_before_tick_direct x acts).choose_spec receiverKnown receiverClock
+      (by exact_mod_cast delay) within
+      (store_upToDate_with_record_before_of_after_direct x
+        (known_before_tick_direct x acts).choose_spec receiverKnown current) finalizedKnown
       signerHeld signerFinal).resolve_right (not_honestCollision_of_agree_direct agree)
     exact ⟨signerBlock, found⟩
   intro w j lj t acts receiverKnown receiverClock condition atLeast atMost current

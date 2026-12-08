@@ -202,8 +202,10 @@ private theorem latest_rank_of_signed_direct
   rcases latest_rank_of_voteAt_direct pos delivery hclock hacts relays unforgeable noCut slots
       admitted fits prompt anchored anchorSlot anchorBoundary chain nonzero vote committees nextOk
       slotTimeOk nextTimeOk deadlineOk online (started deadline deadlineOk) upAt acts
-      restarts receiverKnown receiverClock boundaryLe (restartsAt.mono le_rfl boundaryLe) sinceLt
-      upToDate honest
+      restarts (known_before_tick_direct x acts).choose_spec receiverKnown receiverClock boundaryLe
+      (restartsAt.mono le_rfl boundaryLe) sinceLt
+      (store_upToDate_with_record_before_of_after_direct x
+        (known_before_tick_direct x acts).choose_spec receiverKnown upToDate) honest
       known supports
       (fun k' lk' tk' le known' clock' _ current =>
         (rootFinal k' lk' tk' le known' clock' current).imp_left (Or.imp_right headFits)) with

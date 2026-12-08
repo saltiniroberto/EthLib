@@ -49,6 +49,50 @@ theorem clock_le_of_stamp_le (x : Exec (P.toRsts start)) (hclock : ClockAtTime x
   have ticked := (tick_at_real_time x hclock hacts hu acts).1
   exact_mod_cast (show (ti : ℝ) ≤ tu by linarith)
 
+open Framework.RealStsMulticastMultisetLog in
+/-- A tick keeps the node's state, moves its store, or adds a message it sends to its record.
+
+The node is read right before the tick and right after it. -/
+theorem tick_cases (x : Exec (P.toRsts start))
+    {n : ℕ} {u : ν} (tick : x.lbl n = .tick u)
+    {l l' : Local ν μ (RstsState σ μ)} {t : ℕ}
+    (known : (x.cfg n).nodes u = some l) (clock : (x.cfg n).clock u = some t)
+    (after : (x.cfg (n + 1)).nodes u = some l') :
+    l'.st = l.st ∨
+      (∃ s', P.Moves u t l.st.view l.st.state s' ∧ l'.st = ⟨s', l.st.view⟩) ∨
+      ∃ m, P.Sends u t l.st.view l.st.state m ∧ l'.st = ⟨l.st.state, insert m l.st.view⟩ := by
+  have hstep := x.step n
+  rw [tick] at hstep
+  obtain ⟨-, l₀, t₀, res, hl, ht, hres, hc⟩ := hstep
+  have hl : (x.cfg n).nodes u = some l₀ := hl
+  rw [known] at hl
+  cases hl
+  have ht : (x.cfg n).clock u = some t₀ := ht
+  rw [clock] at ht
+  cases ht
+  have hc : x.cfg (n + 1) = applyNodeStepResult (P.toRsts start) u res (x.cfg n) := hc
+  rw [hc] at after
+  rcases hres with rfl | ⟨s', moved, rfl⟩ | ⟨m, hm, rfl⟩
+  · rw [applyNodeStepResult_nil _ _ _ _ l known] at after
+    have after : (if u = u then some (⟨l.st, (P.toRsts start).persist l.st⟩ :
+        Local ν μ (RstsState σ μ)) else (x.cfg n).nodes u) = some l' := after
+    simp only [↓reduceIte, Option.some.injEq] at after
+    subst after
+    exact .inl rfl
+  · rw [applyNodeStepResult_nil _ _ _ _ l known] at after
+    have after : (if u = u then some (⟨⟨s', l.st.view⟩, (P.toRsts start).persist ⟨s', l.st.view⟩⟩ :
+        Local ν μ (RstsState σ μ)) else (x.cfg n).nodes u) = some l' := after
+    simp only [↓reduceIte, Option.some.injEq] at after
+    subst after
+    exact .inr (.inl ⟨s', moved, rfl⟩)
+  · rw [applyNodeStepResult_send _ _ _ _ _ l known] at after
+    have after : (if u = u then some (⟨⟨l.st.state, insert m l.st.view⟩,
+        (P.toRsts start).persist ⟨l.st.state, insert m l.st.view⟩⟩ : Local ν μ (RstsState σ μ))
+        else (x.cfg n).nodes u) = some l' := after
+    simp only [↓reduceIte, Option.some.injEq] at after
+    subst after
+    exact .inr (.inr ⟨m, hm, rfl⟩)
+
 end Generic
 
 variable {config : Config} {checks : SignatureChecks} {sources : BlockSources preset fork}
@@ -80,6 +124,162 @@ theorem stamp_le_of_late
   have : (0 : ℝ) ≤ ΔR + Δ := by positivity
   linarith
 
+/-- A move of the store with a record is a move with any larger record. -/
+theorem handles_mono_view {time : ℕ} {view view' : Set (Message preset fork)}
+    {store after : Store preset fork} (sub : view ⊆ view')
+    (h : Handles config checks sources time view store after) :
+    Handles config checks sources time view' store after := by
+  cases h with
+  | tick a b c => exact .tick a b c
+  | block m ok => exact .block (sub m) ok
+  | blockAttestation m r c a ok => exact .blockAttestation (sub m) r c a ok
+  | blockAttesterSlashing m r c a ok => exact .blockAttesterSlashing (sub m) r c a ok
+  | attestation m ok => exact .attestation (sub m) ok
+  | attesterSlashing m ok => exact .attesterSlashing (sub m) ok
+  | payloadAttestation m ok => exact .payloadAttestation (sub m) ok
+  | envelope m ok => exact .envelope (sub m) ok
+  | inclusionList m ok => exact .inclusionList (sub m) ok
+
+/-- Up to date with a record is up to date with any smaller record: a larger record asks more. -/
+theorem upToDate_anti_view {time : ℕ} {view view' : Set (Message preset fork)}
+    {store : Store preset fork} (sub : view ⊆ view')
+    (up : UpToDate config checks sources time view' store) :
+    UpToDate config checks sources time view store :=
+  ⟨up.1, fun after h => up.2 after (handles_mono_view sub h)⟩
+
+open Framework.RealStsMulticastMultisetLog in
+/-- A tick of a store up to date with its record keeps the store.
+
+So the store right after the tick is up to date with the record right before it. -/
+theorem store_upToDate_with_record_before_of_before_direct
+    (x : Exec (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs
+      anchor))
+    {u : ValidatorIndex} {n : ℕ} (callerTick : x.lbl n = .tick u) {lu₀ lu : Local _ _ _}
+    (callerBefore : (x.cfg n).nodes u = some lu₀) {tu : ℕ}
+    (callerClockBefore : (x.cfg n).clock u = some tu)
+    (callUpToDate : UpToDate config checks sources tu lu₀.st.view lu₀.st.state)
+    (callerKnown : (x.cfg (n + 1)).nodes u = some lu) :
+    UpToDate config checks sources tu lu₀.st.view lu.st.state := by
+  rcases tick_cases x callerTick callerBefore callerClockBefore callerKnown with same |
+      ⟨s', moved, eq⟩ | ⟨m, -, eq⟩
+  · rw [same]
+    exact callUpToDate
+  · rw [eq, callUpToDate.2 s' moved]
+    exact callUpToDate
+  · rw [eq]
+    exact callUpToDate
+
+open Framework.RealStsMulticastMultisetLog in
+/-- A store up to date with its record after a tick is up to date with its record before it.
+
+The record before the tick is part of the record after it. -/
+theorem store_upToDate_with_record_before_of_after_direct
+    (x : Exec (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs
+      anchor))
+    {u : ValidatorIndex} {n : ℕ} {lu₀ lu : Local _ _ _}
+    (callerBefore : (x.cfg n).nodes u = some lu₀) {tu : ℕ}
+    (callerKnown : (x.cfg (n + 1)).nodes u = some lu)
+    (upToDateAfter : UpToDate config checks sources tu lu.st.view lu.st.state) :
+    UpToDate config checks sources tu lu₀.st.view lu.st.state :=
+  upToDate_anti_view (view_mono_of_nodes x (Nat.le_succ n) callerBefore callerKnown)
+    upToDateAfter
+
+open Framework.RealStsMulticastMultisetLog in
+/-- A tick reads a node known right before it. -/
+theorem known_before_tick_direct
+    (x : Exec (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs
+      anchor))
+    {u : ValidatorIndex} {n : ℕ} (callerTick : x.lbl n = .tick u) :
+    ∃ l, (x.cfg n).nodes u = some l := by
+  have hstep := x.step n
+  rw [callerTick] at hstep
+  obtain ⟨-, l₀, -, -, hl, -⟩ := hstep
+  exact ⟨l₀, hl⟩
+
+open Framework.RealStsMulticastMultisetLog in
+/-- A store right after a tick, up to date with the record right before it, is fully up to date at
+one of the two steps.
+
+Either the tick kept the record, and the store is up to date with it right after the tick.
+
+Or the tick kept the store, which is up to date with the record right before the tick. -/
+theorem upToDate_after_or_before_direct
+    (x : Exec (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs
+      anchor))
+    {u : ValidatorIndex} {n : ℕ} (callerTick : x.lbl n = .tick u) {lu₀ lu : Local _ _ _}
+    (callerBefore : (x.cfg n).nodes u = some lu₀)
+    (callerKnown : (x.cfg (n + 1)).nodes u = some lu) {tu : ℕ}
+    (callerClock : (x.cfg (n + 1)).clock u = some tu)
+    (callerUpToDate : UpToDate config checks sources tu lu₀.st.view lu.st.state) :
+    (lu.st.view = lu₀.st.view ∧ UpToDate config checks sources tu lu.st.view lu.st.state) ∨
+      (lu.st.state = lu₀.st.state ∧ (x.cfg n).clock u = some tu ∧
+        UpToDate config checks sources tu lu₀.st.view lu₀.st.state) := by
+  have clockBefore : (x.cfg n).clock u = some tu :=
+    ((x.step_at n).clock_eq (by rw [callerTick]; intro _; simp)
+      (by rw [callerTick]; simp)).symm.trans callerClock
+  rcases tick_cases x callerTick callerBefore clockBefore callerKnown with same |
+      ⟨s', -, eq⟩ | ⟨m, -, eq⟩
+  · have view : lu.st.view = lu₀.st.view := by rw [same]
+    exact .inl ⟨view, view ▸ callerUpToDate⟩
+  · have view : lu.st.view = lu₀.st.view := by rw [eq]
+    exact .inl ⟨view, view ▸ callerUpToDate⟩
+  · have state : lu.st.state = lu₀.st.state := by rw [eq]
+    exact .inr ⟨state, clockBefore, state ▸ callerUpToDate⟩
+
+open Framework.RealStsMulticastMultisetLog in
+/-- The same as a reading: a step at the tick or right after it, with the clock after the tick.
+
+Its store is the store right after the tick, and is up to date with its own record. -/
+theorem reading_of_record_before_direct
+    (x : Exec (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs
+      anchor))
+    {u : ValidatorIndex} {n : ℕ} (callerTick : x.lbl n = .tick u) {lu₀ lu : Local _ _ _}
+    (callerBefore : (x.cfg n).nodes u = some lu₀)
+    (callerKnown : (x.cfg (n + 1)).nodes u = some lu) {tu : ℕ}
+    (callerClock : (x.cfg (n + 1)).clock u = some tu)
+    (callerUpToDate : UpToDate config checks sources tu lu₀.st.view lu.st.state) :
+    ∃ k l, n ≤ k ∧ k ≤ n + 1 ∧ (x.cfg k).nodes u = some l ∧ (x.cfg k).clock u = some tu ∧
+      UpToDate config checks sources tu l.st.view l.st.state ∧ l.st.state = lu.st.state ∧
+      l.st.view ⊆ lu.st.view := by
+  rcases upToDate_after_or_before_direct x callerTick callerBefore callerKnown callerClock
+      callerUpToDate with ⟨-, up⟩ | ⟨state, clockBefore, up⟩
+  · exact ⟨n + 1, lu, Nat.le_succ n, le_rfl, callerKnown, callerClock, up, rfl, subset_rfl⟩
+  · exact ⟨n, lu₀, le_rfl, Nat.le_succ n, callerBefore, clockBefore, up, state.symm,
+      view_mono_of_nodes x (Nat.le_succ n) callerBefore callerKnown⟩
+
+open Framework.RealStsMulticastMultisetLog in
+/-- The run premise `BlocksAdmitted` at a receiver whose store right after its tick is up to date
+with its record before it.
+
+It is read right after the tick if the tick kept the record, at the tick if it kept the store. -/
+theorem blocksAdmitted_of_record_before_direct
+    (x : Exec (honestNode config checks sources anchorState anchorBlock assignment genesisTimeMs
+      anchor)) {GST Δ last : ℕ} (admitted : BlocksAdmitted x GST Δ last)
+    {v u : ValidatorIndex} {n k : ℕ} {lv : Local _ _ _} (senderKnown : (x.cfg n).nodes v = some lv)
+    (acts : x.lbl k = .tick u) {lu₀ lu : Local _ _ _}
+    (receiverBefore : (x.cfg k).nodes u = some lu₀)
+    (receiverKnown : (x.cfg (k + 1)).nodes u = some lu) {tu : ℕ}
+    (receiverClock : (x.cfg (k + 1)).clock u = some tu) (bounded : tu ≤ last)
+    (upToDate : UpToDate config checks sources tu lu₀.st.view lu.st.state)
+    {signedBlock : SignedBeaconBlock preset fork} {blockRoot : Root}
+    {state : BeaconState preset fork}
+    (mem : .block signedBlock ∈ lv.st.view)
+    (found : lv.st.state.blocks[blockRoot]? = some signedBlock.message)
+    (late : max (x.stamp (n + 1)) (GST : ℝ) + (Δ : ℝ) ≤ x.stamp (k + 1))
+    (hash : SszType.hashTreeRoot signedBlock.message = .ok blockRoot)
+    (validated :
+      lu.st.state.validateOnBlock config checks sources signedBlock blockRoot = .ok state) :
+    ∃ after, lu.st.state.onBlock config checks sources signedBlock = .ok after := by
+  rcases upToDate_after_or_before_direct x acts receiverBefore receiverKnown receiverClock
+      upToDate with
+    ⟨-, up⟩ | ⟨same, clockBefore, up⟩
+  · exact admitted v u n (k + 1) lv lu tu senderKnown receiverKnown receiverClock bounded
+      signedBlock blockRoot state mem found
+      (by have := x.stamp_mono (Nat.le_succ (k + 1)); linarith) up hash validated
+  · rw [same] at validated ⊢
+    exact admitted v u n k lv lu₀ tu senderKnown receiverBefore clockBefore bounded signedBlock
+      blockRoot state mem found late up hash validated
+
 open Framework.RealStsMulticastMultisetLog in
 /-- Under delivery, relays and compatible finality, a held block reaches an agreeing receiver.
 
@@ -99,13 +299,15 @@ private theorem blocks_of_partiallySynchronous_core_direct
     (senderKnown : (x.cfg n).nodes v = some lv)
     -- The receiver is read right after a tick, after its restarts by the catch-up bound.
     (acts : x.lbl k = .tick u) (restarts : RestartsBefore x GST ΔW k u)
+    {lu₀ : Local _ _ _} (receiverBefore : (x.cfg k).nodes u = some lu₀)
     (receiverKnown : (x.cfg (k + 1)).nodes u = some lu) {tu : ℕ}
     (receiverClock : (x.cfg (k + 1)).clock u = some tu)
     (agree : ∀ i ≤ n, ∀ li : Local _ _ _, (x.cfg i).nodes v = some li →
       ∀ (r : Root) (left right : BeaconBlock preset fork),
       li.st.state.blocks[r]? = some left → lu.st.state.blocks[r]? = some right → left = right)
     (late : max (x.stamp (n + 1)) (GST : ℝ) + (ΔR + Δ) ≤ x.stamp (k + 1)) (bounded : tu ≤ last)
-    (upToDate : UpToDate config checks sources tu lu.st.view lu.st.state)
+    -- Its store right after the tick is up to date with its record right before it.
+    (upToDate : UpToDate config checks sources tu lu₀.st.view lu.st.state)
     (finalizedKnown : ∃ finalizedBlock,
       lu.st.state.blocks[lu.st.state.finalizedCheckpoint.root]? = some finalizedBlock)
     (parentPayload : ∀ i, i < n → ∀ li : Local _ _ _, (x.cfg i).nodes v = some li →
@@ -132,11 +334,6 @@ private theorem blocks_of_partiallySynchronous_core_direct
   have receiverClock₀ : (x.cfg k).clock u = some tu :=
     ((x.step_at k).clock_eq (by rw [acts]; intro _; simp) (by rw [acts]; simp)).symm.trans
       receiverClock
-  obtain ⟨lu₀, receiverKnown₀⟩ : ∃ l, (x.cfg k).nodes u = some l := by
-    have hstep := x.step k
-    rw [acts] at hstep
-    obtain ⟨-, l₀, -, -, hl, -⟩ := hstep
-    exact ⟨l₀, hl⟩
   have reachedReceiver := (reachable_direct x (fun _ => Store.Reachable.anchor anchored) (k + 1) u
     lu receiverKnown).1
   have admission (r : Root) (b p : BeaconBlock preset fork)
@@ -157,9 +354,8 @@ private theorem blocks_of_partiallySynchronous_core_direct
     -- The block was in the holder's record before, so it was relayed and delivered.
     have memN := view_mono_of_nodes x before.le iKnown senderKnown mem
     obtain ⟨ti, iClock⟩ := clock_of_known x (q := v) (i := i) (by rw [iKnown]; simp)
-    have memK := view_mono_of_nodes x (Nat.le_succ k) receiverKnown₀ receiverKnown
-      (mem_record_of_gossip x pos delivery hclock hacts relays iKnown iClock mem (by trivial) acts
-        restarts (late_of_le x before.le late) receiverKnown₀)
+    have memK := (mem_record_of_gossip x pos delivery hclock hacts relays iKnown iClock mem
+        (by trivial) acts restarts (late_of_le x before.le late) receiverBefore)
     obtain ⟨pre, preFound, _, _, _⟩ := Store.validateOnBlock_ok valid
     obtain ⟨other, otherFound, _⟩ := reachedReceiver.blockStatesFromParents pk
     have states : pre = other := blockStates_eq_direct x anchored rfl rfl iKnown receiverKnown
@@ -201,9 +397,9 @@ private theorem blocks_of_partiallySynchronous_core_direct
         ancestorRoot] using rootWalk.symm
     have validated := Store.validateOnBlock_of_parent_state valid preFound otherPre parentCheck
       nextSlot (UInt64.le_trans notFuture increasing) finalStart (msg ▸ above) parentCheckpoint
-    obtain ⟨after, added⟩ := admitted v u n (k + 1) lv lu tu senderKnown receiverKnown
-      receiverClock bounded sb r post memN (msg ▸ bf)
-      (by have := x.stamp_mono (Nat.le_succ (k + 1)); push_cast; linarith) upToDate hash validated
+    obtain ⟨after, added⟩ := blocksAdmitted_of_record_before_direct x admitted senderKnown acts
+      receiverBefore receiverKnown receiverClock bounded upToDate memN (msg ▸ bf)
+      (by exact_mod_cast late) hash validated
     have fixed := upToDate.2 after (.block memK added)
     have inserted : after.blocks[r]? = some sb.message := by
       by_cases known : lu.st.state.blocks.contains r
@@ -256,6 +452,7 @@ theorem payloadVerified_of_partiallySynchronous_direct
     (senderKnown : (x.cfg n).nodes v = some lv)
     -- The receiver is read right after a tick, after its restarts by the catch-up bound.
     (acts : x.lbl k = .tick u) (restarts : RestartsBefore x GST ΔW k u)
+    {lu₀ : Local _ _ _} (receiverBefore : (x.cfg k).nodes u = some lu₀)
     (receiverKnown : (x.cfg (k + 1)).nodes u = some lu) {tu : ℕ}
     (receiverClock : (x.cfg (k + 1)).clock u = some tu)
     (late : max (x.stamp (n + 1)) (GST : ℝ) + (ΔR + Δ) ≤ x.stamp (k + 1)) (bounded : tu ≤ last)
@@ -263,7 +460,7 @@ theorem payloadVerified_of_partiallySynchronous_direct
     --
     -- The store of the receiver already marks the root of that envelope verified.
     (closed : ∀ (signed : SignedExecutionPayloadEnvelope preset fork) after,
-      .envelope gloas signed ∈ lu.st.view →
+      .envelope gloas signed ∈ lu₀.st.view →
       lu.st.state.onExecutionPayloadEnvelope config checks sources gloas signed = .ok after →
       lu.st.state.isPayloadVerified gloas signed.message.beaconBlockRoot = true)
     {root : Root} (verified : lv.st.state.isPayloadVerified gloas root = true)
@@ -278,11 +475,6 @@ theorem payloadVerified_of_partiallySynchronous_direct
   have receiverClock₀ : (x.cfg k).clock u = some tu :=
     ((x.step_at k).clock_eq (by rw [acts]; intro _; simp) (by rw [acts]; simp)).symm.trans
       receiverClock
-  obtain ⟨lu₀, receiverKnown₀⟩ : ∃ l, (x.cfg k).nodes u = some l := by
-    have hstep := x.step k
-    rw [acts] at hstep
-    obtain ⟨-, l₀, -, -, hl, -⟩ := hstep
-    exact ⟨l₀, hl⟩
   have reachedSender := reachable_direct x (fun _ => Store.Reachable.anchor anchored)
   have reachedReceiver := (reachedSender (k + 1) u lu receiverKnown).1
   -- The payload came from an envelope that the holder accepted before.
@@ -297,9 +489,8 @@ theorem payloadVerified_of_partiallySynchronous_direct
   have oneBlock := agree v u i (k + 1) lᵢ lu ti tu iKnown iClock iBound receiverKnown
     receiverClock bounded
   -- Delivery and the holder's relay put the envelope in the receiver's record.
-  have memK := view_mono_of_nodes x (Nat.le_succ k) receiverKnown₀ receiverKnown
-    (mem_record_of_gossip x pos delivery hclock hacts relays iKnown iClock mem (by trivial) acts
-      restarts (late_of_le x before.le late) receiverKnown₀)
+  have memK := (mem_record_of_gossip x pos delivery hclock hacts relays iKnown iClock mem
+      (by trivial) acts restarts (late_of_le x before.le late) receiverBefore)
   obtain ⟨state, stateFound, dataOk, envelopeOk, recorded, record, -⟩ :=
     Store.onExecutionPayloadEnvelope_ok (fun _ => fresh) handled
   obtain ⟨other, otherFound⟩ := held
@@ -362,10 +553,12 @@ theorem blocks_of_partiallySynchronous_of_anchorSlot_direct
     (senderKnown : (x.cfg n).nodes v = some lv)
     -- The receiver is read right after a tick, after its restarts by the catch-up bound.
     (acts : x.lbl k = .tick u) (restarts : RestartsBefore x GST ΔW k u)
+    {lu₀ : Local _ _ _} (receiverBefore : (x.cfg k).nodes u = some lu₀)
     (receiverKnown : (x.cfg (k + 1)).nodes u = some lu) {tu : ℕ}
     (receiverClock : (x.cfg (k + 1)).clock u = some tu)
     (late : max (x.stamp (n + 1)) (GST : ℝ) + (ΔR + Δ) ≤ x.stamp (k + 1)) (bounded : tu ≤ last)
-    (upToDate : UpToDate config checks sources tu lu.st.view lu.st.state)
+    -- Its store right after the tick is up to date with its record right before it.
+    (upToDate : UpToDate config checks sources tu lu₀.st.view lu.st.state)
     (finalizedKnown : ∃ finalizedBlock,
       lu.st.state.blocks[lu.st.state.finalizedCheckpoint.root]? = some finalizedBlock)
     {root : Root} {block : BeaconBlock preset fork}
@@ -394,8 +587,8 @@ theorem blocks_of_partiallySynchronous_of_anchorSlot_direct
     agree v u i (k + 1) li lu ti tu iKnown iClock (senderBound i le ti iClock) receiverKnown
       receiverClock bounded
   refine .inl (blocks_of_partiallySynchronous_core_direct x pos delivery hclock hacts relays
-    admitted anchored senderKnown acts restarts receiverKnown receiverClock agreeAt late bounded
-    upToDate finalizedKnown ?_ found final)
+    admitted anchored senderKnown acts restarts receiverBefore receiverKnown receiverClock agreeAt
+    late bounded upToDate finalizedKnown ?_ found final)
   intro i before li iKnown signed blockRoot post valid ⟨parent, parentFound⟩
   by_cases gloas : .glamsterdam ≤ fork
   swap
@@ -411,7 +604,7 @@ theorem blocks_of_partiallySynchronous_of_anchorSlot_direct
     receiverKnown).1
   obtain ⟨parentState, parentStateFound, -⟩ := reached.blockStatesFromParents parentFound
   rcases payloadVerified_of_partiallySynchronous_direct x pos delivery hclock hacts relays gloas
-      (anchorSlot gloas) anchored iKnown acts restarts receiverKnown receiverClock
+      (anchorSlot gloas) anchored iKnown acts restarts receiverBefore receiverKnown receiverClock
       (late_of_le x before.le late) bounded
       (fun _ _ mem accepted => upToDate.2 _ (.envelope mem accepted) ▸
         Store.onExecutionPayloadEnvelope_verified accepted) (sentVerified full)
@@ -467,7 +660,8 @@ theorem ProposalAt.mem_view_direct
   rwa [carries] at seen
 
 open Framework.RealStsMulticastMultisetLog in
-/-- Under delivery, an up-to-date honest receiver that accepts an honest vote records its signer.
+/-- Under delivery, a receiver whose store is up to date with its record before its tick records an
+honest vote it accepts.
 
 The receiver reads the same indexed attestation and does not count the signer as an equivocator.
 
@@ -482,25 +676,21 @@ theorem VoteAt.recorded_direct
     (acts : x.lbl k = .tick u) (restarts : RestartsBefore x 0 ΔW k u)
     (late : max (x.stamp (n + 1)) 0 + Δ ≤ x.stamp (k + 1))
     -- The receiver is read right after its tick.
-    {lu : Local _ _ _} (receiverKnown : (x.cfg (k + 1)).nodes u = some lu) {tu : ℕ}
+    {lu₀ lu : Local _ _ _} (receiverBefore : (x.cfg k).nodes u = some lu₀)
+    (_receiverKnown : (x.cfg (k + 1)).nodes u = some lu) {tu : ℕ}
     (_receiverClock : (x.cfg (k + 1)).clock u = some tu)
-    (upToDate : UpToDate config checks sources tu lu.st.view lu.st.state)
+    -- Its store right after the tick is up to date with its record right before it.
+    (upToDate : UpToDate config checks sources tu lu₀.st.view lu.st.state)
     {after : Store preset fork}
     -- Delivery alone does not establish handler success, so acceptance is a hypothesis.
     (accepted : lu.st.state.onAttestation config checks attestation false = .ok after)
     (reads : ReadsAttestation config checks lu.st.state attestation indexed)
     (counted : v ∉ lu.st.state.equivocatingIndices) :
     ∃ m, lu.st.state.latestMessages[v]? = some m ∧
-      (LatestMessage.ofAttestation attestation).rank ≤ m.rank := by
-  -- The vote is in the record before the tick, and the record only grows.
-  obtain ⟨lu₀, receiverKnown₀⟩ : ∃ l, (x.cfg k).nodes u = some l := by
-    have hstep := x.step k
-    rw [acts] at hstep
-    obtain ⟨-, l₀, -, -, hl, -⟩ := hstep
-    exact ⟨l₀, hl⟩
-  have seen := view_mono_of_nodes x (Nat.le_succ k) receiverKnown₀ receiverKnown
-    (vote.mem_view_direct pos delivery acts restarts late receiverKnown₀)
-  exact upToDate.recorded seen accepted reads (by simp [vote.alone]) counted
+      (LatestMessage.ofAttestation attestation).rank ≤ m.rank :=
+  -- The vote is in the record before the tick.
+  upToDate.recorded (vote.mem_view_direct pos delivery acts restarts late receiverBefore) accepted
+    reads (by simp [vote.alone]) counted
 
 open Framework.RealStsMulticastMultisetLog in
 /-- A receiver that records an honest vote retains a vote of at least that rank at later steps.
@@ -517,9 +707,11 @@ theorem VoteAt.recorded_of_le_direct
     (vote : VoteAt x v slot committeeIndex time n l attestation indexed) {k : ℕ}
     (acts : x.lbl k = .tick u) (restarts : RestartsBefore x 0 ΔW k u)
     (late : max (x.stamp (n + 1)) 0 + Δ ≤ x.stamp (k + 1))
-    {lu : Local _ _ _} (receiverKnown : (x.cfg (k + 1)).nodes u = some lu) {tu : ℕ}
+    {lu₀ lu : Local _ _ _} (receiverBefore : (x.cfg k).nodes u = some lu₀)
+    (receiverKnown : (x.cfg (k + 1)).nodes u = some lu) {tu : ℕ}
     (receiverClock : (x.cfg (k + 1)).clock u = some tu)
-    (upToDate : UpToDate config checks sources tu lu.st.view lu.st.state)
+    -- Its store right after the tick is up to date with its record right before it.
+    (upToDate : UpToDate config checks sources tu lu₀.st.view lu.st.state)
     {after : Store preset fork}
     (accepted : lu.st.state.onAttestation config checks attestation false = .ok after)
     (reads : ReadsAttestation config checks lu.st.state attestation indexed)
@@ -529,8 +721,8 @@ theorem VoteAt.recorded_of_le_direct
     {ll : Local _ _ _} (laterKnown : (x.cfg (later + 1)).nodes u = some ll) :
     ∃ m, ll.st.state.latestMessages[v]? = some m ∧
       (LatestMessage.ofAttestation attestation).rank ≤ m.rank := by
-  obtain ⟨m, found, rank⟩ := vote.recorded_direct pos delivery acts restarts late receiverKnown
-    receiverClock upToDate accepted reads counted
+  obtain ⟨m, found, rank⟩ := vote.recorded_direct pos delivery acts restarts late receiverBefore
+    receiverKnown receiverClock upToDate accepted reads counted
   obtain ⟨last, kept, grew⟩ := latestMessages_rank_direct x (Nat.succ_le_succ le) receiverKnown
     laterKnown found
   exact ⟨last, kept, UInt64.le_trans rank grew⟩
@@ -615,12 +807,13 @@ theorem VoteAt.validatePayloadVote_or_collision_direct
     (vote : VoteAt x v slot committeeIndex deadline n l attestation indexed)
     -- The receiver is read right after its tick.
     (acts : x.lbl arrival = .tick w) (restarts : RestartsBefore x 0 ΔW arrival w)
-    {lw : Local _ _ _} (receiverKnown : (x.cfg (arrival + 1)).nodes w = some lw) {ta : ℕ}
+    {lw₀ lw : Local _ _ _} (receiverBefore : (x.cfg arrival).nodes w = some lw₀)
+    (receiverKnown : (x.cfg (arrival + 1)).nodes w = some lw) {ta : ℕ}
     (receiverClock : (x.cfg (arrival + 1)).clock w = some ta)
     (late : max (x.stamp (n + 1)) 0 + (ΔR + Δ) ≤ x.stamp (arrival + 1))
     (arrivalBound : ta ≤ last)
     (closed : ∀ (signed : SignedExecutionPayloadEnvelope preset fork) after,
-      .envelope gloas signed ∈ lw.st.view →
+      .envelope gloas signed ∈ lw₀.st.view →
       lw.st.state.onExecutionPayloadEnvelope config checks sources gloas signed = .ok after →
       lw.st.state.isPayloadVerified gloas signed.message.beaconBlockRoot = true)
     {voted : BeaconBlock preset fork}
@@ -659,8 +852,8 @@ theorem VoteAt.validatePayloadVote_or_collision_direct
     (reachable_direct x (fun _ => Store.Reachable.anchor anchored) (arrival + 1) w lw
       receiverKnown).1.blockStatesFromParents votedKnown
   rcases payloadVerified_of_partiallySynchronous_direct x pos delivery hclock hacts relays gloas
-      anchorSlot anchored vote.known acts restarts receiverKnown receiverClock late₀ arrivalBound
-      closed verified ⟨st, stFound⟩ with delivered | collision
+      anchorSlot anchored vote.known acts restarts receiverBefore receiverKnown receiverClock late₀
+      arrivalBound closed verified ⟨st, stFound⟩ with delivered | collision
   · have slotNe : headBlock.slot ≠ attestation.data.slot := slotEq ▸ same
     exact .inl (by simp [Store.validatePayloadVote, ← indexOk, slotNe, delivered, pure,
       Except.pure])

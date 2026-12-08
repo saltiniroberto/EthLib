@@ -56,6 +56,7 @@ private theorem blocks_or_justified_covers_direct
     (senderKnown : (x.cfg n).nodes v = some lv)
     -- The receiver is read right after a tick, after its restarts by the catch-up bound.
     (acts : x.lbl arrival = .tick w) (restarts : RestartsBefore x 0 ΔW arrival w)
+    {la₀ : Local _ _ _} (arrivalBefore : (x.cfg arrival).nodes w = some la₀)
     (arrivalKnown : (x.cfg (arrival + 1)).nodes w = some la) {ta : ℕ}
     (arrivalClock : (x.cfg (arrival + 1)).clock w = some ta)
     -- The later step is a tick of the receiver too, after its restarts by the catch-up bound.
@@ -66,7 +67,8 @@ private theorem blocks_or_justified_covers_direct
     (endpointKnown : (x.cfg (endpoint + 1)).nodes w = some le) {te : ℕ}
     (endpointClock : (x.cfg (endpoint + 1)).clock w = some te) (bounded : te ≤ last)
     (late : max (x.stamp (n + 1)) 0 + (ΔR + Δ) ≤ x.stamp (arrival + 1))
-    (upToDate : UpToDate config checks sources ta la.st.view la.st.state)
+    -- Its store right after the tick is up to date with its record right before it.
+    (upToDate : UpToDate config checks sources ta la₀.st.view la.st.state)
     {head : ForkChoiceNode} {root : Root} {headBlock rootBlock : BeaconBlock preset fork}
     (headKnown : lv.st.state.blocks[head.root]? = some headBlock)
     (sourceKnown : lv.st.state.blocks[root]? = some rootBlock)
@@ -146,8 +148,8 @@ private theorem blocks_or_justified_covers_direct
         supports boundaryOk belowRoot sourceCheckpoint
     rcases blocks_of_partiallySynchronous_of_anchorSlot_direct x pos delivery hclock hacts relays
       (fun _ => UInt64.le_of_eq anchorSlot) admitted anchored senderKnown acts restarts
-      arrivalKnown arrivalClock late₀ arrivalBound upToDate ⟨finalized, finalizedKnown⟩
-      headKnown headCheckpoint with delivered | collision
+      arrivalBefore arrivalKnown arrivalClock late₀ arrivalBound upToDate
+      ⟨finalized, finalizedKnown⟩ headKnown headCheckpoint with delivered | collision
     · exact .inl (.inl delivered.1)
     · exact .inr collision
   · have covered := compatible.resolve_left fits
@@ -206,7 +208,10 @@ theorem carrier_delivered_direct
     window (anchor_stateRoot_nonzero_direct anchored nonzero receiverKnown receiverClock bounded)
   rcases blocks_of_partiallySynchronous_of_anchorSlot_direct x pos delivery hclock hacts relays
       (fun _ => UInt64.le_of_eq anchorSlot) admitted anchored senderKnown acts restarts
-      receiverKnown receiverClock late₀ bounded upToDate finalizedKnown known final with
+      (known_before_tick_direct x acts).choose_spec receiverKnown receiverClock late₀ bounded
+      (store_upToDate_with_record_before_of_after_direct x
+        (known_before_tick_direct x acts).choose_spec receiverKnown upToDate)
+      finalizedKnown known final with
     ⟨held, -⟩ | collision
   · -- The receiver's state for the block is the holder's.
     obtain ⟨post, postFound, -, -⟩ := reachedW.blockStatesFromParents held
