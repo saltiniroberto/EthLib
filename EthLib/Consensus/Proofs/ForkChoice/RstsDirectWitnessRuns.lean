@@ -29,301 +29,6 @@ variable {ν μ σ κ : Type} [DecidableEq ν] [DecidableEq μ]
 
 /-! ## A validator that comes online, ticks and sends -/
 
-/-- The configurations of a run where `v` comes online at the reading `t₀`, then ticks at `d`.
-
-Its clock moves to `d` after it comes online. It moves to `s₁`, then sends `m`.
-
-Then its clock moves on by one at each step. Every validator of `A` is corrupted from the start. -/
-noncomputable def upCfg (P : Protocol ν μ σ κ) (start : ν → σ) (A : Finset ν) (v : ν)
-    (t₀ d : ℕ) (s₁ : σ) (m : μ) : ℕ → Config ν μ (RstsState σ μ)
-  | 0 => ⟨fun _ => none, fun _ => none, fun _ => ∅, 0, A, ∅⟩
-  | 1 => setClock v t₀ (upCfg P start A v t₀ d s₁ m 0)
-  | 2 =>
-    let c := upCfg P start A v t₀ d s₁ m 1
-    { c.setNode v (some (match c[v] with
-        | some l => { l with st := (P.toRsts start).restart t₀ false l.disk }
-        | none => (P.toRsts start).initialLocal v t₀))
-      with crashed := c.crashed.erase v }
-  | 3 => setClock v d (upCfg P start A v t₀ d s₁ m 2)
-  | 4 => applyNodeStepResult (P.toRsts start) v ⟨⟨s₁, ∅⟩, []⟩ (upCfg P start A v t₀ d s₁ m 3)
-  | 5 => applyNodeStepResult (P.toRsts start) v
-      ⟨⟨s₁, insert m ∅⟩, [.send ⟨m, .all⟩]⟩ (upCfg P start A v t₀ d s₁ m 4)
-  | k + 6 => setClock v (d + k + 1) (upCfg P start A v t₀ d s₁ m (k + 5))
-
-/-- The steps of that run: the clock, the restart, the clock, the move, the send, then the clock. -/
-def upLbl (v : ν) (t₀ d : ℕ) : ℕ → Action ν μ Empty
-  | 0 => .setClock v t₀
-  | 1 => .restart v false
-  | 2 => .setClock v d
-  | 3 => .tick v
-  | 4 => .tick v
-  | k + 5 => .setClock v (d + k + 1)
-
-/-- The real times of that run: each clock step at its reading, the restart at `t₀`, ticks at `d`.
-
-The real time of the step `i` is the stamp `i + 1`. -/
-def upStamp (t₀ d : ℕ) : ℕ → ℝ
-  | 0 => 0
-  | 1 => t₀
-  | 2 => t₀
-  | i + 3 => ((d + (i - 2) : ℕ) : ℝ)
-
-variable {P : Protocol ν μ σ κ} {start : ν → σ} {A : Finset ν} {v : ν} {t₀ d : ℕ} {s₁ : σ}
-  {m : μ}
-
-omit [DecidableEq μ] in
-/-- Every configuration of the run, field by field. -/
-theorem upCfg_fields (n : ℕ) :
-    (upCfg P start A v t₀ d s₁ m n).adv = A ∧ (upCfg P start A v t₀ d s₁ m n).crashed = ∅ ∧
-      (upCfg P start A v t₀ d s₁ m n).view = (fun _ => ∅) ∧
-      (∀ q, v ≠ q → (upCfg P start A v t₀ d s₁ m n).nodes q = none ∧
-        (upCfg P start A v t₀ d s₁ m n).clock q = none) ∧
-      (upCfg P start A v t₀ d s₁ m n).sent =
-        (if n ≤ 4 then 0 else (⟨m, .all⟩ : Addressed ν μ).sign v ::ₘ 0) ∧
-      (upCfg P start A v t₀ d s₁ m n).clock v =
-        (if n = 0 then none else if n ≤ 2 then some t₀ else some (d + (n - 5))) ∧
-      (upCfg P start A v t₀ d s₁ m n).nodes v =
-        (if n ≤ 1 then none else if n ≤ 3 then some ⟨⟨start v, ∅⟩, ⟨start v, ∅⟩⟩
-          else if n = 4 then some ⟨⟨s₁, ∅⟩, ⟨s₁, ∅⟩⟩ else some ⟨⟨s₁, {m}⟩, ⟨s₁, {m}⟩⟩) := by
-  induction n with
-  | zero => simp [upCfg]
-  | succ n ih =>
-    obtain ⟨hadv, hcr, hview, hother, hsent, hclock, hnodes⟩ := ih
-    match n, hadv, hcr, hview, hother, hsent, hclock, hnodes with
-    | 0, hadv, hcr, hview, hother, hsent, hclock, hnodes =>
-      refine ⟨hadv, hcr, hview, fun q hq => ⟨(hother q hq).1, ?_⟩, hsent, ?_, hnodes⟩
-      · simp [upCfg, setClock, hq]
-      · simp [upCfg, setClock]
-    | 1, hadv, hcr, hview, hother, hsent, hclock, hnodes =>
-      rw [upCfg]
-      simp only [Config.setNode, getElem_config_eq_nodes, Protocol.toRsts,
-        Framework.RealStsMulticastMultisetLog.Protocol.initialLocal]
-      refine ⟨?_, ?_, ?_, fun q hq => ?_, ?_, ?_, ?_⟩ <;> simp_all
-    | 2, hadv, hcr, hview, hother, hsent, hclock, hnodes =>
-      refine ⟨hadv, hcr, hview, fun q hq => ⟨(hother q hq).1, ?_⟩, hsent, ?_, hnodes⟩
-      · simp [upCfg, setClock, hq]
-      · simp [upCfg, setClock]
-    | 3, hadv, hcr, hview, hother, hsent, hclock, hnodes =>
-      rw [upCfg]
-      simp only [applyNodeStepResult, applyEffects, applyEffect, Config.setNode,
-        getElem_config_eq_nodes]
-      refine ⟨?_, ?_, ?_, fun q hq => ?_, ?_, ?_, ?_⟩ <;> simp_all [Protocol.toRsts]
-    | 4, hadv, hcr, hview, hother, hsent, hclock, hnodes =>
-      rw [upCfg]
-      simp only [applyNodeStepResult, applyEffects, applyEffect, Config.setNode,
-        getElem_config_eq_nodes]
-      refine ⟨?_, ?_, ?_, fun q hq => ?_, ?_, ?_, ?_⟩ <;> simp_all [Protocol.toRsts]
-    | k + 5, hadv, hcr, hview, hother, hsent, hclock, hnodes =>
-      rw [upCfg]
-      simp only [setClock]
-      simp_all
-      omega
-
-/-- Each step of the run is a step of the framework, when the clock moves forward at step 2. -/
-theorem upCfg_step (hv : v ∉ A) (later : t₀ < d) (moves : P.Moves v d ∅ (start v) s₁)
-    (sends : P.Sends v d ∅ s₁ m) :
-    ∀ i, Step (P.toRsts start) (upLbl v t₀ d i) (upCfg P start A v t₀ d s₁ m i)
-      (upCfg P start A v t₀ d s₁ m (i + 1))
-  | 0 => ⟨⟨hv, trivial⟩, rfl⟩
-  | 1 => by
-    obtain ⟨hadv, -, -, -, -, hclock, hnodes⟩ := upCfg_fields (P := P) (start := start) (A := A)
-      (v := v) (t₀ := t₀) (d := d) (s₁ := s₁) (m := m) 1
-    refine ⟨⟨hadv ▸ hv, .inr hnodes, by simp [hclock]⟩, t₀, by simpa using hclock, rfl⟩
-  | 2 => by
-    obtain ⟨hadv, -, -, -, -, hclock, -⟩ := upCfg_fields (P := P) (start := start) (A := A)
-      (v := v) (t₀ := t₀) (d := d) (s₁ := s₁) (m := m) 2
-    refine ⟨⟨by rw [hadv]; exact hv, ?_⟩, rfl⟩
-    rw [hclock]
-    simp only [OfNat.ofNat_ne_zero, ↓reduceIte, Nat.reduceLeDiff]
-    exact later
-  | 3 => by
-    obtain ⟨hadv, hcr, -, -, -, hclock, hnodes⟩ := upCfg_fields (P := P) (start := start) (A := A)
-      (v := v) (t₀ := t₀) (d := d) (s₁ := s₁) (m := m) 3
-    simp only [Nat.reduceLeDiff, ↓reduceIte] at hclock hnodes
-    refine ⟨⟨hadv ▸ hv, by simp [hcr], _, d, hnodes, by simpa using hclock, trivial⟩,
-      _, d, _, hnodes, by simpa using hclock, .inr (.inl ⟨s₁, moves, rfl⟩), rfl⟩
-  | 4 => by
-    obtain ⟨hadv, hcr, -, -, -, hclock, hnodes⟩ := upCfg_fields (P := P) (start := start) (A := A)
-      (v := v) (t₀ := t₀) (d := d) (s₁ := s₁) (m := m) 4
-    simp only [Nat.reduceLeDiff, ↓reduceIte] at hclock hnodes
-    refine ⟨⟨hadv ▸ hv, by simp [hcr], _, d, hnodes, by simpa using hclock, trivial⟩,
-      _, d, _, hnodes, by simpa using hclock, .inr (.inr ⟨m, sends, rfl⟩), rfl⟩
-  | k + 5 => by
-    obtain ⟨hadv, -, -, -, -, hclock, -⟩ := upCfg_fields (P := P) (start := start) (A := A)
-      (v := v) (t₀ := t₀) (d := d) (s₁ := s₁) (m := m) (k + 5)
-    refine ⟨⟨by rw [hadv]; exact hv, ?_⟩, rfl⟩
-    rw [hclock]
-    simp only [Nat.add_eq_zero_iff, OfNat.ofNat_ne_zero, and_false, ↓reduceIte]
-    split_ifs
-    · omega
-    · show d + (k + 5 - 5) < d + k + 1
-      omega
-
-/-- The real times of the run never go back. -/
-theorem upStamp_mono (later : t₀ < d) : ∀ i, upStamp t₀ d i ≤ upStamp t₀ d (i + 1)
-  | 0 => by simp [upStamp]
-  | 1 => le_rfl
-  | 2 => by
-    simp only [upStamp]
-    exact_mod_cast (by omega : t₀ ≤ d + (0 - 2))
-  | i + 3 => by
-    simp only [upStamp]
-    exact_mod_cast (by omega : d + (i - 2) ≤ d + (i + 1 - 2))
-
-variable (P start A v t₀ d s₁ m) in
-/-- The run where `v` comes online at `t₀`, ticks twice at `d`, and puts `m` on the wire. -/
-noncomputable def upRun (hv : v ∉ A) (later : t₀ < d) (moves : P.Moves v d ∅ (start v) s₁)
-    (sends : P.Sends v d ∅ s₁ m) : Exec (P.toRsts start) where
-  cfg := upCfg P start A v t₀ d s₁ m
-  lbl := upLbl v t₀ d
-  stamp := upStamp t₀ d
-  mono := upStamp_mono later
-  progress r := by
-    obtain ⟨n, hn⟩ := exists_nat_ge r
-    refine ⟨n + 5, ?_⟩
-    simp only [upStamp]
-    have : (n : ℝ) ≤ ((d + (n + 2 - 2) : ℕ) : ℝ) := by exact_mod_cast (by omega)
-    linarith
-  init_stamp := rfl
-  init := ⟨fun _ => rfl, fun _ => rfl, fun _ => rfl, rfl⟩
-  step := upCfg_step hv later moves sends
-
-variable {hv : v ∉ A} {later : t₀ < d} {moves : P.Moves v d ∅ (start v) s₁}
-  {sends : P.Sends v d ∅ s₁ m}
-
-/-- Each clock step of the run is taken at its reading, on one shared clock. -/
-theorem upRun_clockAtTime :
-    ClockAtTime (upRun P start A v t₀ d s₁ m hv later moves sends).toObservedRun := by
-  intro i p t hl
-  change upLbl v t₀ d i = .setClock p t at hl
-  change (t : ℝ) - 0 ≤ upStamp t₀ d (i + 1) ∧ upStamp t₀ d (i + 1) ≤ t + 0
-  match i, hl with
-  | 0, hl =>
-    simp only [upLbl, Action.setClock.injEq] at hl
-    obtain ⟨-, rfl⟩ := hl
-    simp [upStamp]
-  | 2, hl =>
-    simp only [upLbl, Action.setClock.injEq] at hl
-    obtain ⟨-, rfl⟩ := hl
-    simp [upStamp]
-  | 1, hl | 3, hl | 4, hl => simp [upLbl] at hl
-  | k + 5, hl =>
-    simp only [upLbl, Action.setClock.injEq] at hl
-    obtain ⟨-, rfl⟩ := hl
-    simp only [upStamp, sub_zero, add_zero]
-    constructor <;> exact_mod_cast (by omega)
-
-/-- Every tick and restart of the run is taken by the end of its reading. -/
-theorem upRun_actsWithinSkew :
-    ActsWithinSkew 0 (upRun P start A v t₀ d s₁ m hv later moves sends).toObservedRun := by
-  intro i p t hl hc
-  change upLbl v t₀ d i = .tick p ∨ ∃ keep, upLbl v t₀ d i = .restart p keep at hl
-  change (upCfg P start A v t₀ d s₁ m i).clock p = some t at hc
-  change upStamp t₀ d (i + 1) ≤ t + 0
-  have f := upCfg_fields (P := P) (start := start) (A := A) (v := v) (t₀ := t₀) (d := d)
-    (s₁ := s₁) (m := m) i
-  have hp : p = v := by
-    by_contra ne
-    rw [(f.2.2.2.1 p (Ne.symm ne)).2] at hc
-    cases hc
-  subst hp
-  have hclock := f.2.2.2.2.2.1
-  match i, hl, hc, hclock with
-  | 0, hl, _, _ | 2, hl, _, _ => simp [upLbl] at hl
-  | k + 5, hl, _, _ => simp [upLbl] at hl
-  | 1, hl, hc, hclock | 3, hl, hc, hclock | 4, hl, hc, hclock =>
-    rw [hclock] at hc
-    simp at hc
-    subst hc
-    simp [upStamp]
-
-/-- No reaction of the run is cut by a crash. -/
-theorem upRun_noCrashDuring :
-    NoCrashDuring (upRun P start A v t₀ d s₁ m hv later moves sends).toObservedRun := by
-  intro k p a j
-  change upLbl v t₀ d k ≠ _
-  match k with
-  | 0 | 1 | 2 | 3 | 4 => simp [upLbl]
-  | k + 5 => simp [upLbl]
-
-/-- Only step 4 of the run puts an envelope on the wire. -/
-theorem upRun_sent_new {i : ℕ} {e : Envelope ν μ}
-    (he : e ∈ (upCfg P start A v t₀ d s₁ m (i + 1)).sent - (upCfg P start A v t₀ d s₁ m i).sent) :
-    i = 4 ∧ e = (⟨m, .all⟩ : Addressed ν μ).sign v := by
-  have hsent := fun n => (upCfg_fields (P := P) (start := start) (A := A) (v := v) (t₀ := t₀)
-    (d := d) (s₁ := s₁) (m := m) n).2.2.2.2.1
-  rw [hsent, hsent] at he
-  by_cases four : i = 4
-  · subst four
-    simpa using he
-  · exfalso
-    by_cases low : i + 1 ≤ 4
-    · simp [low, show i ≤ 4 by omega] at he
-    · simp [low, show ¬ i ≤ 4 by omega] at he
-
-/-- The run meets the delivery for every `GST`, `Δ` and `ΔW`: no tick follows the only send. -/
-theorem upRun_delivery (GST Δ ΔW : ℕ) :
-    Delivery (upRun P start A v t₀ d s₁ m hv later moves sends) GST Δ ΔW := by
-  have ticks : ∀ k p, upLbl (μ := μ) v t₀ d k = .tick p → k ≤ 4 := by
-    intro k p hk
-    match k, hk with
-    | 0, hk | 1, hk | 2, hk => simp [upLbl] at hk
-    | 3, _ | 4, _ => omega
-    | k + 5, hk => simp [upLbl] at hk
-  refine ⟨?_, ?_⟩
-  · intro k p hk i e ik _ _ due
-    have k4 := ticks k p hk
-    have i4 := (upRun_sent_new due.1).1
-    omega
-  · intro k p hk i e ik _ _ due _
-    have k4 := ticks k p hk
-    have i4 := (upRun_sent_new due.1).1
-    omega
-
-/-- At both ticks of the run the restart is `ΔW` before, when `t₀ + ΔW ≤ d`. -/
-theorem upRun_restartsBefore {ΔW : ℕ} (room : t₀ + ΔW ≤ d) {k : ℕ} (hk : k = 3 ∨ k = 4) :
-    RestartsBefore (upRun P start A v t₀ d s₁ m hv later moves sends) 0 ΔW k v := by
-  intro l keep hl hr
-  change upLbl v t₀ d l = .restart v keep at hr
-  change max (upStamp t₀ d (l + 1)) ((0 : ℕ) : ℝ) + ΔW ≤ upStamp t₀ d (k + 1)
-  have hl1 : l = 1 := by
-    match l, hr with
-    | 1, _ => rfl
-    | 0, hr | 2, hr | 3, hr | 4, hr => simp [upLbl] at hr
-    | k + 5, hr => simp [upLbl] at hr
-  subst hl1
-  rcases hk with rfl | rfl <;> simp only [upStamp, Nat.cast_zero] <;>
-    rw [max_eq_left (by positivity)] <;> exact_mod_cast (by omega)
-
-/-- In the run, the validator comes online at step 1, at the reading `t₀`. -/
-theorem upRun_comesOnlineAt :
-    ComesOnlineAt (upRun P start A v t₀ d s₁ m hv later moves sends) v 1 t₀ := by
-  have f := fun n => (upCfg_fields (P := P) (start := start) (A := A) (v := v) (t₀ := t₀) (d := d)
-    (s₁ := s₁) (m := m) n).2.2.2.2.2
-  refine ⟨?_, ?_, ?_⟩
-  · change (upCfg P start A v t₀ d s₁ m 1).nodes v = none
-    simp [(f 1).2]
-  · change (upCfg P start A v t₀ d s₁ m 2).nodes v ≠ none
-    simp [(f 2).2]
-  · change (upCfg P start A v t₀ d s₁ m 1).clock v = some t₀
-    simp [(f 1).1]
-
-/-- At step 4 of the run, the validator ticks at the reading `d` and puts `m` on the wire. -/
-theorem upRun_send :
-    (upRun P start A v t₀ d s₁ m hv later moves sends).lbl 4 = .tick v ∧
-      (⟨m, .all⟩ : Addressed ν μ).sign v ∈
-        ((upRun P start A v t₀ d s₁ m hv later moves sends).cfg (4 + 1)).sent -
-          ((upRun P start A v t₀ d s₁ m hv later moves sends).cfg 4).sent ∧
-      ((upRun P start A v t₀ d s₁ m hv later moves sends).cfg 4).clock v = some d := by
-  have f := fun n => upCfg_fields (P := P) (start := start) (A := A) (v := v) (t₀ := t₀) (d := d)
-    (s₁ := s₁) (m := m) n
-  refine ⟨rfl, ?_, ?_⟩
-  · change (⟨m, .all⟩ : Addressed ν μ).sign v ∈
-      (upCfg P start A v t₀ d s₁ m 5).sent - (upCfg P start A v t₀ d s₁ m 4).sent
-    simp [(f 5).2.2.2.2.1, (f 4).2.2.2.2.1]
-  · change (upCfg P start A v t₀ d s₁ m 4).clock v = some d
-    simp [(f 4).2.2.2.2.2.1]
-
 omit [DecidableEq μ] in
 /-- A tick that does nothing, where the clock already reads `t`, leaves the configuration as it was.
 
@@ -347,6 +52,350 @@ private theorem setClock_eq_tick {P : Protocol ν μ σ κ} {start : ν → σ}
     · subst same
       exact clock.symm
     · rfl
+
+/-- The configurations of a run where `v` comes online at the reading `t₀`, then ticks at `d`.
+
+It ticks once at `t₀`, doing nothing. Its clock then moves to `d`, unless it already reads `d`.
+
+It moves to `s₁`, then sends `m`. Then its clock moves on by one at each step.
+
+Every validator of `A` is corrupted from the start. -/
+noncomputable def upCfg (P : Protocol ν μ σ κ) (start : ν → σ) (A : Finset ν) (v : ν)
+    (t₀ d : ℕ) (s₁ : σ) (m : μ) : ℕ → Config ν μ (RstsState σ μ)
+  | 0 => ⟨fun _ => none, fun _ => none, fun _ => ∅, 0, A, ∅⟩
+  | 1 => setClock v t₀ (upCfg P start A v t₀ d s₁ m 0)
+  | 2 =>
+    let c := upCfg P start A v t₀ d s₁ m 1
+    { c.setNode v (some (match c[v] with
+        | some l => { l with st := (P.toRsts start).restart t₀ false l.disk }
+        | none => (P.toRsts start).initialLocal v t₀))
+      with crashed := c.crashed.erase v }
+  | 3 => applyNodeStepResult (P.toRsts start) v ⟨⟨start v, ∅⟩, []⟩ (upCfg P start A v t₀ d s₁ m 2)
+  | 4 => setClock v d (upCfg P start A v t₀ d s₁ m 3)
+  | 5 => applyNodeStepResult (P.toRsts start) v ⟨⟨s₁, ∅⟩, []⟩ (upCfg P start A v t₀ d s₁ m 4)
+  | 6 => applyNodeStepResult (P.toRsts start) v
+      ⟨⟨s₁, insert m ∅⟩, [.send ⟨m, .all⟩]⟩ (upCfg P start A v t₀ d s₁ m 5)
+  | k + 7 => setClock v (d + k + 1) (upCfg P start A v t₀ d s₁ m (k + 6))
+
+/-- The steps of that run: the clock, the restart, a tick, the clock, the move, the send, the clock.
+
+Where the clock already reads `d`, a tick that does nothing takes the place of the clock step to it.
+-/
+def upLbl (v : ν) (t₀ d : ℕ) : ℕ → Action ν μ Empty
+  | 0 => .setClock v t₀
+  | 1 => .restart v false
+  | 2 => .tick v
+  | 3 => if t₀ < d then .setClock v d else .tick v
+  | 4 => .tick v
+  | 5 => .tick v
+  | k + 6 => .setClock v (d + k + 1)
+
+/-- The real times of that run: each clock step at its reading, the restart and a tick at `t₀`.
+
+The ticks after are at `d`. The real time of the step `i` is the stamp `i + 1`. -/
+def upStamp (t₀ d : ℕ) : ℕ → ℝ
+  | 0 => 0
+  | 1 => t₀
+  | 2 => t₀
+  | 3 => t₀
+  | i + 4 => ((d + (i - 2) : ℕ) : ℝ)
+
+variable {P : Protocol ν μ σ κ} {start : ν → σ} {A : Finset ν} {v : ν} {t₀ d : ℕ} {s₁ : σ}
+  {m : μ}
+
+omit [DecidableEq μ] in
+/-- Every configuration of the run, field by field. -/
+theorem upCfg_fields (n : ℕ) :
+    (upCfg P start A v t₀ d s₁ m n).adv = A ∧ (upCfg P start A v t₀ d s₁ m n).crashed = ∅ ∧
+      (upCfg P start A v t₀ d s₁ m n).view = (fun _ => ∅) ∧
+      (∀ q, v ≠ q → (upCfg P start A v t₀ d s₁ m n).nodes q = none ∧
+        (upCfg P start A v t₀ d s₁ m n).clock q = none) ∧
+      (upCfg P start A v t₀ d s₁ m n).sent =
+        (if n ≤ 5 then 0 else (⟨m, .all⟩ : Addressed ν μ).sign v ::ₘ 0) ∧
+      (upCfg P start A v t₀ d s₁ m n).clock v =
+        (if n = 0 then none else if n ≤ 3 then some t₀ else some (d + (n - 6))) ∧
+      (upCfg P start A v t₀ d s₁ m n).nodes v =
+        (if n ≤ 1 then none else if n ≤ 4 then some ⟨⟨start v, ∅⟩, ⟨start v, ∅⟩⟩
+          else if n = 5 then some ⟨⟨s₁, ∅⟩, ⟨s₁, ∅⟩⟩ else some ⟨⟨s₁, {m}⟩, ⟨s₁, {m}⟩⟩) := by
+  induction n with
+  | zero => simp [upCfg]
+  | succ n ih =>
+    obtain ⟨hadv, hcr, hview, hother, hsent, hclock, hnodes⟩ := ih
+    match n, hadv, hcr, hview, hother, hsent, hclock, hnodes with
+    | 0, hadv, hcr, hview, hother, hsent, hclock, hnodes =>
+      refine ⟨hadv, hcr, hview, fun q hq => ⟨(hother q hq).1, ?_⟩, hsent, ?_, hnodes⟩
+      · simp [upCfg, setClock, hq]
+      · simp [upCfg, setClock]
+    | 1, hadv, hcr, hview, hother, hsent, hclock, hnodes =>
+      rw [upCfg]
+      simp only [Config.setNode, getElem_config_eq_nodes, Protocol.toRsts,
+        Framework.RealStsMulticastMultisetLog.Protocol.initialLocal]
+      refine ⟨?_, ?_, ?_, fun q hq => ?_, ?_, ?_, ?_⟩ <;> simp_all
+    | 3, hadv, hcr, hview, hother, hsent, hclock, hnodes =>
+      rw [upCfg]
+      refine ⟨hadv, hcr, hview, fun q hq => ⟨(hother q hq).1, ?_⟩, hsent, ?_, ?_⟩
+      · simp [setClock, hq, (hother q hq).2]
+      · simp [setClock]
+      · simp [setClock, hnodes]
+    | 2, hadv, hcr, hview, hother, hsent, hclock, hnodes
+    | 4, hadv, hcr, hview, hother, hsent, hclock, hnodes
+    | 5, hadv, hcr, hview, hother, hsent, hclock, hnodes =>
+      rw [upCfg]
+      simp only [applyNodeStepResult, applyEffects, applyEffect, Config.setNode,
+        getElem_config_eq_nodes]
+      refine ⟨?_, ?_, ?_, fun q hq => ?_, ?_, ?_, ?_⟩ <;> simp_all [Protocol.toRsts]
+    | k + 6, hadv, hcr, hview, hother, hsent, hclock, hnodes =>
+      rw [upCfg]
+      simp only [setClock]
+      simp_all
+      omega
+
+/-- Each step of the run is a step of the framework, when the clock does not go back at step 3. -/
+theorem upCfg_step (hv : v ∉ A) (later : t₀ ≤ d) (moves : P.Moves v d ∅ (start v) s₁)
+    (sends : P.Sends v d ∅ s₁ m) :
+    ∀ i, Step (P.toRsts start) (upLbl v t₀ d i) (upCfg P start A v t₀ d s₁ m i)
+      (upCfg P start A v t₀ d s₁ m (i + 1))
+  | 0 => ⟨⟨hv, trivial⟩, rfl⟩
+  | 1 => by
+    obtain ⟨hadv, -, -, -, -, hclock, hnodes⟩ := upCfg_fields (P := P) (start := start) (A := A)
+      (v := v) (t₀ := t₀) (d := d) (s₁ := s₁) (m := m) 1
+    refine ⟨⟨by rw [hadv]; exact hv, .inr hnodes, by simp [hclock]⟩, t₀, by simpa using hclock,
+      rfl⟩
+  | 2 => by
+    obtain ⟨hadv, hcr, -, -, -, hclock, hnodes⟩ := upCfg_fields (P := P) (start := start) (A := A)
+      (v := v) (t₀ := t₀) (d := d) (s₁ := s₁) (m := m) 2
+    simp only [Nat.reduceLeDiff, ↓reduceIte, OfNat.ofNat_ne_zero] at hclock hnodes
+    exact ⟨⟨by rw [hadv]; exact hv, by simp [hcr], _, t₀, hnodes, hclock, trivial⟩,
+      _, t₀, _, hnodes, hclock, .inl rfl, rfl⟩
+  | 3 => by
+    obtain ⟨hadv, hcr, -, -, -, hclock, hnodes⟩ := upCfg_fields (P := P) (start := start) (A := A)
+      (v := v) (t₀ := t₀) (d := d) (s₁ := s₁) (m := m) 3
+    simp only [Nat.reduceLeDiff, ↓reduceIte, OfNat.ofNat_ne_zero] at hclock hnodes
+    show Step _ (if t₀ < d then .setClock v d else .tick v) _ _
+    split_ifs with moved
+    · exact ⟨⟨by rw [hadv]; exact hv, by simpa [hclock] using moved⟩, rfl⟩
+    · obtain rfl : d = t₀ := by omega
+      exact ⟨⟨by rw [hadv]; exact hv, by simp [hcr], _, d, hnodes, hclock, trivial⟩,
+        _, d, _, hnodes, hclock, .inl rfl, setClock_eq_tick hclock hnodes⟩
+  | 4 => by
+    obtain ⟨hadv, hcr, -, -, -, hclock, hnodes⟩ := upCfg_fields (P := P) (start := start) (A := A)
+      (v := v) (t₀ := t₀) (d := d) (s₁ := s₁) (m := m) 4
+    simp only [Nat.reduceLeDiff, ↓reduceIte, OfNat.ofNat_ne_zero] at hclock hnodes
+    refine ⟨⟨by rw [hadv]; exact hv, by simp [hcr], _, d, hnodes, by simpa using hclock, trivial⟩,
+      _, d, _, hnodes, by simpa using hclock, .inr (.inl ⟨s₁, moves, rfl⟩), rfl⟩
+  | 5 => by
+    obtain ⟨hadv, hcr, -, -, -, hclock, hnodes⟩ := upCfg_fields (P := P) (start := start) (A := A)
+      (v := v) (t₀ := t₀) (d := d) (s₁ := s₁) (m := m) 5
+    simp only [Nat.reduceLeDiff, ↓reduceIte, OfNat.ofNat_ne_zero] at hclock hnodes
+    refine ⟨⟨by rw [hadv]; exact hv, by simp [hcr], _, d, hnodes, by simpa using hclock, trivial⟩,
+      _, d, _, hnodes, by simpa using hclock, .inr (.inr ⟨m, sends, rfl⟩), rfl⟩
+  | k + 6 => by
+    obtain ⟨hadv, -, -, -, -, hclock, -⟩ := upCfg_fields (P := P) (start := start) (A := A)
+      (v := v) (t₀ := t₀) (d := d) (s₁ := s₁) (m := m) (k + 6)
+    refine ⟨⟨by rw [hadv]; exact hv, ?_⟩, rfl⟩
+    rw [hclock]
+    simp only [Nat.add_eq_zero_iff, OfNat.ofNat_ne_zero, and_false, ↓reduceIte]
+    split_ifs
+    · omega
+    · show d + (k + 6 - 6) < d + k + 1
+      omega
+
+/-- The real times of the run never go back. -/
+theorem upStamp_mono (later : t₀ ≤ d) : ∀ i, upStamp t₀ d i ≤ upStamp t₀ d (i + 1)
+  | 0 => by simp [upStamp]
+  | 1 | 2 => le_rfl
+  | 3 => by
+    simp only [upStamp]
+    exact_mod_cast (by omega : t₀ ≤ d + (0 - 2))
+  | i + 4 => by
+    simp only [upStamp]
+    exact_mod_cast (by omega : d + (i - 2) ≤ d + (i + 1 - 2))
+
+variable (P start A v t₀ d s₁ m) in
+/-- The run where `v` comes online at `t₀` and ticks there, ticks twice at `d`, and sends `m`. -/
+noncomputable def upRun (hv : v ∉ A) (later : t₀ ≤ d) (moves : P.Moves v d ∅ (start v) s₁)
+    (sends : P.Sends v d ∅ s₁ m) : Exec (P.toRsts start) where
+  cfg := upCfg P start A v t₀ d s₁ m
+  lbl := upLbl v t₀ d
+  stamp := upStamp t₀ d
+  mono := upStamp_mono later
+  progress r := by
+    obtain ⟨n, hn⟩ := exists_nat_ge r
+    refine ⟨n + 6, ?_⟩
+    simp only [upStamp]
+    have : (n : ℝ) ≤ ((d + (n + 2 - 2) : ℕ) : ℝ) := by
+      rw [Nat.add_sub_cancel]
+      exact_mod_cast Nat.le_add_left n d
+    linarith
+  init_stamp := rfl
+  init := ⟨fun _ => rfl, fun _ => rfl, fun _ => rfl, rfl⟩
+  step := upCfg_step hv later moves sends
+
+variable {hv : v ∉ A} {later : t₀ ≤ d} {moves : P.Moves v d ∅ (start v) s₁}
+  {sends : P.Sends v d ∅ s₁ m}
+
+/-- Each clock step of the run is taken at its reading, on one shared clock. -/
+theorem upRun_clockAtTime :
+    ClockAtTime (upRun P start A v t₀ d s₁ m hv later moves sends).toObservedRun := by
+  intro i p t hl
+  change upLbl v t₀ d i = .setClock p t at hl
+  change (t : ℝ) - 0 ≤ upStamp t₀ d (i + 1) ∧ upStamp t₀ d (i + 1) ≤ t + 0
+  match i, hl with
+  | 0, hl =>
+    simp only [upLbl, Action.setClock.injEq] at hl
+    obtain ⟨-, rfl⟩ := hl
+    simp [upStamp]
+  | 3, hl =>
+    simp only [upLbl] at hl
+    split_ifs at hl
+    simp only [Action.setClock.injEq] at hl
+    obtain ⟨-, rfl⟩ := hl
+    simp [upStamp]
+  | 1, hl | 2, hl | 4, hl | 5, hl => simp [upLbl] at hl
+  | k + 6, hl =>
+    simp only [upLbl, Action.setClock.injEq] at hl
+    obtain ⟨-, rfl⟩ := hl
+    simp only [upStamp, sub_zero, add_zero]
+    constructor <;> exact_mod_cast (by omega)
+
+/-- Every tick and restart of the run is taken by the end of its reading. -/
+theorem upRun_actsWithinSkew :
+    ActsWithinSkew 0 (upRun P start A v t₀ d s₁ m hv later moves sends).toObservedRun := by
+  intro i p t hl hc
+  change upLbl v t₀ d i = .tick p ∨ ∃ keep, upLbl v t₀ d i = .restart p keep at hl
+  change (upCfg P start A v t₀ d s₁ m i).clock p = some t at hc
+  change upStamp t₀ d (i + 1) ≤ t + 0
+  have f := upCfg_fields (P := P) (start := start) (A := A) (v := v) (t₀ := t₀) (d := d)
+    (s₁ := s₁) (m := m) i
+  have hp : p = v := by
+    by_contra ne
+    rw [(f.2.2.2.1 p (Ne.symm ne)).2] at hc
+    cases hc
+  subst hp
+  have hclock := f.2.2.2.2.2.1
+  rw [hclock] at hc
+  match i, hl, hc with
+  | 0, hl, _ => simp [upLbl] at hl
+  | k + 6, hl, _ => simp [upLbl] at hl
+  | 3, hl, hc =>
+    simp only [upLbl] at hl
+    split_ifs at hl with moved
+    · simp at hl
+    · simp at hc
+      subst hc
+      simp only [upStamp, add_zero]
+      exact_mod_cast (by omega : d + (0 - 2) ≤ t₀)
+  | 1, _, hc | 2, _, hc | 4, _, hc | 5, _, hc =>
+    simp at hc
+    subst hc
+    simp [upStamp]
+
+/-- No reaction of the run is cut by a crash. -/
+theorem upRun_noCrashDuring :
+    NoCrashDuring (upRun P start A v t₀ d s₁ m hv later moves sends).toObservedRun := by
+  intro k p a j
+  change upLbl v t₀ d k ≠ _
+  match k with
+  | 0 | 1 | 2 | 4 | 5 => simp [upLbl]
+  | 3 =>
+    simp only [upLbl]
+    split_ifs <;> simp
+  | k + 6 => simp [upLbl]
+
+/-- Only step 5 of the run puts an envelope on the wire. -/
+theorem upRun_sent_new {i : ℕ} {e : Envelope ν μ}
+    (he : e ∈ (upCfg P start A v t₀ d s₁ m (i + 1)).sent - (upCfg P start A v t₀ d s₁ m i).sent) :
+    i = 5 ∧ e = (⟨m, .all⟩ : Addressed ν μ).sign v := by
+  have hsent := fun n => (upCfg_fields (P := P) (start := start) (A := A) (v := v) (t₀ := t₀)
+    (d := d) (s₁ := s₁) (m := m) n).2.2.2.2.1
+  rw [hsent, hsent] at he
+  by_cases five : i = 5
+  · subst five
+    simpa using he
+  · exfalso
+    by_cases low : i + 1 ≤ 5
+    · simp [low, show i ≤ 5 by omega] at he
+    · simp [low, show ¬ i ≤ 5 by omega] at he
+
+/-- The run meets the delivery for every `GST`, `Δ` and `ΔW`: no tick follows the only send. -/
+theorem upRun_delivery (GST Δ ΔW : ℕ) :
+    Delivery (upRun P start A v t₀ d s₁ m hv later moves sends) GST Δ ΔW := by
+  have ticks : ∀ k p, upLbl (μ := μ) v t₀ d k = .tick p → k ≤ 5 := by
+    intro k p hk
+    match k, hk with
+    | 0, hk | 1, hk => simp [upLbl] at hk
+    | 2, _ | 3, _ | 4, _ | 5, _ => omega
+    | k + 6, hk => simp [upLbl] at hk
+  refine ⟨?_, ?_⟩
+  · intro k p hk i e ik _ _ due
+    have k5 := ticks k p hk
+    have i5 := (upRun_sent_new due.1).1
+    omega
+  · intro k p hk i e ik _ _ due _
+    have k5 := ticks k p hk
+    have i5 := (upRun_sent_new due.1).1
+    omega
+
+/-- At the two ticks at `d` of the run the restart is `ΔW` before, when `t₀ + ΔW ≤ d`. -/
+theorem upRun_restartsBefore {ΔW : ℕ} (room : t₀ + ΔW ≤ d) {k : ℕ} (hk : k = 4 ∨ k = 5) :
+    RestartsBefore (upRun P start A v t₀ d s₁ m hv later moves sends) 0 ΔW k v := by
+  intro l keep hl hr
+  change upLbl v t₀ d l = .restart v keep at hr
+  change max (upStamp t₀ d (l + 1)) ((0 : ℕ) : ℝ) + ΔW ≤ upStamp t₀ d (k + 1)
+  have hl1 : l = 1 := by
+    match l, hr with
+    | 1, _ => rfl
+    | 0, hr | 2, hr | 4, hr | 5, hr => simp [upLbl] at hr
+    | 3, hr =>
+      simp only [upLbl] at hr
+      split_ifs at hr
+    | k + 6, hr => simp [upLbl] at hr
+  subst hl1
+  rcases hk with rfl | rfl <;> simp only [upStamp, Nat.cast_zero] <;>
+    rw [max_eq_left (by positivity)] <;> exact_mod_cast (by omega)
+
+/-- In the run, the validator comes online at step 1, at the reading `t₀`. -/
+theorem upRun_comesOnlineAt :
+    ComesOnlineAt (upRun P start A v t₀ d s₁ m hv later moves sends) v 1 t₀ := by
+  have f := fun n => (upCfg_fields (P := P) (start := start) (A := A) (v := v) (t₀ := t₀) (d := d)
+    (s₁ := s₁) (m := m) n).2.2.2.2.2
+  refine ⟨?_, ?_, ?_⟩
+  · change (upCfg P start A v t₀ d s₁ m 1).nodes v = none
+    simp [(f 1).2]
+  · change (upCfg P start A v t₀ d s₁ m 2).nodes v ≠ none
+    simp [(f 2).2]
+  · change (upCfg P start A v t₀ d s₁ m 1).clock v = some t₀
+    simp [(f 1).1]
+
+/-- At step 2 of the run, the validator ticks at the reading `t₀` and keeps its start state. -/
+theorem upRun_first :
+    (upRun P start A v t₀ d s₁ m hv later moves sends).lbl 2 = .tick v ∧
+      ((upRun P start A v t₀ d s₁ m hv later moves sends).cfg (2 + 1)).nodes v =
+        some ⟨⟨start v, ∅⟩, ⟨start v, ∅⟩⟩ ∧
+      ((upRun P start A v t₀ d s₁ m hv later moves sends).cfg (2 + 1)).clock v = some t₀ := by
+  have f := fun n => (upCfg_fields (P := P) (start := start) (A := A) (v := v) (t₀ := t₀) (d := d)
+    (s₁ := s₁) (m := m) n).2.2.2.2.2
+  refine ⟨rfl, ?_, ?_⟩
+  · change (upCfg P start A v t₀ d s₁ m 3).nodes v = _
+    simp [(f 3).2]
+  · change (upCfg P start A v t₀ d s₁ m 3).clock v = some t₀
+    simp [(f 3).1]
+
+/-- At step 5 of the run, the validator ticks at the reading `d` and puts `m` on the wire. -/
+theorem upRun_send :
+    (upRun P start A v t₀ d s₁ m hv later moves sends).lbl 5 = .tick v ∧
+      (⟨m, .all⟩ : Addressed ν μ).sign v ∈
+        ((upRun P start A v t₀ d s₁ m hv later moves sends).cfg (5 + 1)).sent -
+          ((upRun P start A v t₀ d s₁ m hv later moves sends).cfg 5).sent ∧
+      ((upRun P start A v t₀ d s₁ m hv later moves sends).cfg 5).clock v = some d := by
+  have f := fun n => upCfg_fields (P := P) (start := start) (A := A) (v := v) (t₀ := t₀) (d := d)
+    (s₁ := s₁) (m := m) n
+  refine ⟨rfl, ?_, ?_⟩
+  · change (⟨m, .all⟩ : Addressed ν μ).sign v ∈
+      (upCfg P start A v t₀ d s₁ m 6).sent - (upCfg P start A v t₀ d s₁ m 5).sent
+    simp [(f 6).2.2.2.2.1, (f 5).2.2.2.2.1]
+  · change (upCfg P start A v t₀ d s₁ m 5).clock v = some d
+    simp [(f 5).2.2.2.2.2.1]
 
 /-! ## A validator that also moves on its own message, receives it, and ticks later -/
 
@@ -588,8 +637,7 @@ noncomputable def recvRun (P : Protocol ν μ σ κ) (start : ν → σ) (A : Fi
   init := ⟨fun _ => rfl, fun _ => rfl, fun _ => rfl, rfl⟩
   step := recvCfg_step hv later early moves sends takes last
 
-variable {later : t₀ ≤ d} {early : d < L} {takes : P.Moves v d {m} s₁ s₂}
-  {last : P.Moves v L {m} s₂ s₃ ∨ s₃ = s₂}
+variable {early : d < L} {takes : P.Moves v d {m} s₁ s₂} {last : P.Moves v L {m} s₂ s₃ ∨ s₃ = s₂}
 
 /-- Each clock step of the receiver's run is taken at its reading, on one shared clock. -/
 theorem recvRun_clockAtTime :

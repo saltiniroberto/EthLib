@@ -166,6 +166,15 @@ private theorem computeTimeAtSlotMs_ne_zero {genesisTimeMs : UInt64}
   have sum := (addChecked_ok_iff.mp summed).2
   omega
 
+/-- A slot's start is at least the time of genesis. -/
+private theorem genesis_le_computeTimeAtSlotMs {genesisTimeMs : UInt64} {slot : Slot}
+    {start : UInt64} (startOk : computeTimeAtSlotMs config genesisTimeMs slot = .ok start) :
+    genesisTimeMs.toNat ≤ start.toNat := by
+  simp only [computeTimeAtSlotMs, bind_ok_iff] at startOk
+  obtain ⟨_, -, summed⟩ := startOk
+  have sum := (addChecked_ok_iff.mp summed).2
+  omega
+
 /-- The anchor store's clock is at genesis, in slot zero, and up to date there with an empty view.
 -/
 private theorem anchor_stores {anchorState : BeaconState preset fork}
@@ -446,32 +455,25 @@ theorem exists_votes_execution_direct {anchorState : BeaconState preset fork}
     intro u outside
     by_contra other
     exact outside (Finset.mem_erase.mpr ⟨other, Finset.mem_univ u⟩)
-  have later : 0 ≤ store.genesisTimeMs.toNat := Nat.zero_le _
-  have after : store.genesisTimeMs.toNat ≤ deadline := Nat.le_add_right _ _
-  -- The run sets the clock, starts the voter, reaches genesis and ticks there.
-  --
-  -- It then reaches the deadline, ticks its store there, and votes.
-  let x := startRun (honestForkChoice config .acceptAll sources anchorState anchorBlock
+  have later : 0 ≤ deadline := Nat.zero_le _
+  -- The run sets the clock, starts the voter and ticks, reaches the deadline, ticks, votes.
+  let x := upRun (honestForkChoice config .acceptAll sources anchorState anchorBlock
     (Assignment.single v 0 0) store.genesisTimeMs) (fun _ => store) (Finset.univ.erase v) v 0
-    store.genesisTimeMs.toNat deadline store ticked (.attestation attestation) notMem later after
-    (.inr rfl) moves sends
-  have f := fun n => startCfg_fields (P := honestForkChoice config .acceptAll sources anchorState
+    deadline ticked (.attestation attestation) notMem later moves sends
+  have f := fun n => upCfg_fields (P := honestForkChoice config .acceptAll sources anchorState
     anchorBlock (Assignment.single v 0 0) store.genesisTimeMs) (start := fun _ => store)
-    (A := Finset.univ.erase v) (v := v) (s₁ := store) (s₂ := ticked)
-    (m := .attestation attestation) later after n
-  obtain ⟨-, -, -, next, nextClock⟩ := startRun_first (P := honestForkChoice config .acceptAll
-    sources anchorState anchorBlock (Assignment.single v 0 0) store.genesisTimeMs)
-    (start := fun _ => store) (A := Finset.univ.erase v) (v := v) (t₀ := 0)
-    (c := store.genesisTimeMs.toNat) (d := deadline) (s₁ := store) (s₂ := ticked)
-    (m := .attestation attestation) (hv := notMem) (later₁ := later) (after₁ := after)
-    (moves₁ := .inr rfl) (moves₂ := moves) (sends₂ := sends)
-  obtain ⟨atTick, atSend, atClock, known⟩ := startRun_send (P := honestForkChoice config .acceptAll
-    sources anchorState anchorBlock (Assignment.single v 0 0) store.genesisTimeMs)
-    (start := fun _ => store) (A := Finset.univ.erase v) (v := v) (t₀ := 0)
-    (c := store.genesisTimeMs.toNat) (d := deadline) (s₁ := store) (s₂ := ticked)
-    (m := .attestation attestation) (hv := notMem) (later₁ := later) (after₁ := after)
-    (moves₁ := .inr rfl) (moves₂ := moves) (sends₂ := sends)
-  have vote : VoteAt x v 0 0 deadline 6 ⟨⟨ticked, ∅⟩, ⟨ticked, ∅⟩⟩ attestation indexed :=
+    (A := Finset.univ.erase v) (v := v) (t₀ := 0) (d := deadline) (s₁ := ticked)
+    (m := .attestation attestation) n
+  obtain ⟨-, first, firstClock⟩ := upRun_first (P := honestForkChoice config .acceptAll sources
+    anchorState anchorBlock (Assignment.single v 0 0) store.genesisTimeMs)
+    (start := fun _ => store) (hv := notMem) (later := later) (moves := moves) (sends := sends)
+  obtain ⟨atTick, atSend, atClock⟩ := upRun_send (P := honestForkChoice config .acceptAll sources
+    anchorState anchorBlock (Assignment.single v 0 0) store.genesisTimeMs)
+    (start := fun _ => store) (hv := notMem) (later := later) (moves := moves) (sends := sends)
+  have known : (x.cfg 5).nodes v = some ⟨⟨ticked, ∅⟩, ⟨ticked, ∅⟩⟩ := by
+    change (upCfg _ _ _ v 0 deadline ticked _ 5).nodes v = _
+    simp [(f 5).2.2.2.2.2.2]
+  have vote : VoteAt x v 0 0 deadline 5 ⟨⟨ticked, ∅⟩, ⟨ticked, ∅⟩⟩ attestation indexed :=
     { tick := atTick
       known := known
       sends := ⟨_, atSend, rfl⟩
@@ -496,47 +498,57 @@ theorem exists_votes_execution_direct {anchorState : BeaconState preset fork}
     rw [dued, Except.ok.injEq] at dued'
     subst started' dued'
     exact ⟨rfl, rfl, (Option.some.inj assigned).symm, atTime'.symm⟩
-  refine ⟨x, fun k => (f k).1, startRun_delivery 0 Δ ΔW, startRun_clockAtTime,
-    startRun_actsWithinSkew, startRun_noCrashDuring, ?_, ?_, ?_, ?_, ?_, ?_,
-    ⟨1, 0, startRun_comesOnlineAt, by omega⟩,
-    ⟨6, atClock, by rw [show (x.cfg 6).nodes v = _ from known]; simp, by
-      change v ∉ (startCfg _ _ _ v 0 store.genesisTimeMs.toNat deadline _ _ _ 6).crashed
-      simp [(f 6).2.1]⟩,
-    ⟨6, _, attestation, indexed, vote, startRun_restartsBefore (by omega) (.inr rfl)⟩,
+  refine ⟨x, fun k => (f k).1, upRun_delivery 0 Δ ΔW, upRun_clockAtTime, upRun_actsWithinSkew,
+    upRun_noCrashDuring, ?_, ?_, ?_, ?_, ?_, ?_, ⟨1, 0, upRun_comesOnlineAt, by omega⟩,
+    ⟨5, atClock, by simp [known], by
+      change v ∉ (upCfg _ _ _ v 0 deadline ticked _ 5).crashed
+      simp [(f 5).2.1]⟩,
+    ⟨5, _, attestation, indexed, vote, upRun_restartsBefore (by omega) (.inr rfl)⟩,
     fun k l hl => (reachable_direct x (fun _ => .anchor anchored) k v l hl).1⟩
   · -- The only send is the vote of `v`, whose statements are its own.
     intro i e he s _ hs hne
-    obtain ⟨-, rfl⟩ := startRun_sent_new (P := honestForkChoice config .acceptAll sources
-      anchorState anchorBlock (Assignment.single v 0 0) store.genesisTimeMs)
-      (start := fun _ => store) (A := Finset.univ.erase v) (v := v) (s₁ := store) (s₂ := ticked)
-      (m := .attestation attestation) later after he
+    obtain ⟨-, rfl⟩ := upRun_sent_new he
     rw [show (x.cfg i).adv = Finset.univ.erase v from (f i).1] at hs
     exact absurd (honest _ hs) hne
   · -- No record on the run holds a block.
     intro _ _ u _ n _ lv _ _ hn _ _ _ signedBlock _ _ held
     by_cases same : v = u
     · subst same
-      rw [show (x.cfg n).nodes v = _ from (f n).2.2.2.2.2.2] at hn
+      change (upCfg _ _ _ v 0 deadline ticked _ n).nodes v = _ at hn
+      rw [(f n).2.2.2.2.2.2] at hn
       split_ifs at hn <;> cases hn <;> simp at held
-    · rw [show (x.cfg n).nodes u = none from ((f n).2.2.2.1 u same).1] at hn
+    · change (upCfg _ _ _ v 0 deadline ticked _ n).nodes u = _ at hn
+      rw [((f n).2.2.2.1 u same).1] at hn
       cases hn
   · intro u slot committeeIndex time assigned atDeadline _ _ _ _ _ _
     obtain ⟨rfl, rfl, rfl, rfl⟩ := asked u slot committeeIndex time assigned atDeadline
-    exact ⟨6, _, attestation, indexed, vote⟩
+    exact ⟨5, _, attestation, indexed, vote⟩
   · intro u slot committeeIndex time _ _ assigned atDeadline _ _ _ _ _
     obtain ⟨rfl, rfl, rfl, rfl⟩ := asked u slot committeeIndex time assigned atDeadline
-    exact ⟨6, _, attestation, indexed, vote, committees⟩
-  · -- The only slot start up to the deadline is genesis, where `v` ticks from the anchor store.
-    intro w slot start startOk o t₀' _ _ le ⟨i, _, hn, _⟩
-    have same : w = v := by
-      by_contra ne
-      exact hn ((f i).2.2.2.1 w (Ne.symm ne)).1
-    subst same
-    rw [only_slot_zero inSlot slot start startOk le]
-    exact ⟨3, ⟨⟨store, ∅⟩, ⟨store, ∅⟩⟩, rfl, next, nextClock, upToDate⟩
+    exact ⟨5, _, attestation, indexed, vote, committees⟩
+  · -- The only slot start up to the deadline is genesis.
+    --
+    -- Its clock reads it at zero, after the tick from the anchor store, or at the deadline.
+    intro w slot start startOk o t₀' _ _ le ⟨i, hc, hn, _⟩
+    by_cases same : v = w
+    · subst same
+      have atGenesis := only_slot_zero inSlot slot start startOk le
+      change (upCfg _ _ _ v 0 deadline ticked _ i).clock v = _ at hc
+      rw [(f i).2.2.2.2.2.1] at hc
+      have reading : start.toNat = 0 ∨ deadline ≤ start.toNat := by
+        split_ifs at hc <;> simp only [Option.some.injEq] at hc <;> omega
+      rcases reading with zero | late
+      · refine ⟨2, ⟨⟨store, ∅⟩, ⟨store, ∅⟩⟩, rfl, first, by rw [firstClock, zero], ?_⟩
+        rw [atGenesis]
+        exact upToDate
+      · have atDeadline : start.toNat = deadline := by omega
+        refine ⟨4, ⟨⟨ticked, ∅⟩, ⟨ticked, ∅⟩⟩, rfl, known, by rw [atClock, atDeadline], ?_⟩
+        rw [atDeadline]
+        exact upToDateT
+    · exact absurd ((f i).2.2.2.1 w same).1 hn
   · intro u slot committeeIndex time assigned atDeadline _ _ _ _ _ _
     obtain ⟨rfl, rfl, rfl, rfl⟩ := asked u slot committeeIndex time assigned atDeadline
-    exact ⟨6, _, attestation, indexed, vote, committees⟩
+    exact ⟨5, _, attestation, indexed, vote, committees⟩
 
 /-! ## Runs where an honest validator proposes -/
 
@@ -813,10 +825,10 @@ private theorem upRun_proposes {store ticked : Store preset fork} {A : Finset Va
     (startOk : computeTimeAtSlotMs config genesisTimeMs 1 = .ok d.toUInt64)
     (round : d.toUInt64.toNat = d) (notUp : store.timeMs.toNat ≠ d)
     (proposal : ProposalAt (upRun (honestForkChoice config checks sources anchorState anchorBlock
-        assignment genesisTimeMs) (fun _ => store) A v 0 d ticked (.block signed) hv later moves
-        sends) v 1 d 4 ⟨⟨ticked, ∅⟩, ⟨ticked, ∅⟩⟩ signed) :
+        assignment genesisTimeMs) (fun _ => store) A v 0 d ticked (.block signed) hv later.le moves
+        sends) v 1 d 5 ⟨⟨ticked, ∅⟩, ⟨ticked, ∅⟩⟩ signed) :
     let x := upRun (honestForkChoice config checks sources anchorState anchorBlock assignment
-      genesisTimeMs) (fun _ => store) A v 0 d ticked (.block signed) hv later moves sends
+      genesisTimeMs) (fun _ => store) A v 0 d ticked (.block signed) hv later.le moves sends
     Proposes 1 2 x := by
   intro x
   have f := fun n => upCfg_fields (P := honestForkChoice config checks sources anchorState
@@ -828,7 +840,7 @@ private theorem upRun_proposes {store ticked : Store preset fork} {A : Finset Va
     rw [startOk, Except.ok.injEq] at ok
     subst ok
     rw [round]
-    refine ⟨4, _, proposal.known, proposal.atTime, proposal.genesis, proposal.upToDate, ?_,
+    refine ⟨5, _, proposal.known, proposal.atTime, proposal.genesis, proposal.upToDate, ?_,
       fun _ => ⟨signed, proposal⟩⟩
     intro k lt lk known clock upToDate
     change (upCfg _ _ _ v 0 d ticked _ k).nodes v = _ at known
@@ -838,9 +850,9 @@ private theorem upRun_proposes {store ticked : Store preset fork} {A : Finset Va
     match k, lt with
     | 0, _ => simp at known
     | 1, _ => simp at known
-    | 2, _ => simp at clock; omega
-    | 3, _ =>
-      simp only [show ¬ (3 ≤ 1) by omega, show 3 ≤ 3 by omega, ite_false, ite_true,
+    | 2, _ | 3, _ => simp at clock; omega
+    | 4, _ =>
+      simp only [show ¬ (4 ≤ 1) by omega, show 4 ≤ 4 by omega, ite_false, ite_true,
         Option.some.injEq] at known
       subst known
       exact notUp upToDate.1
@@ -858,7 +870,7 @@ private theorem upRun_proposes {store ticked : Store preset fork} {A : Finset Va
     subst msg
     have : u = v := by
       have := upRun_send (P := honestForkChoice config checks sources anchorState anchorBlock
-        assignment genesisTimeMs) (start := fun _ => store) (hv := hv) (later := later)
+        assignment genesisTimeMs) (start := fun _ => store) (hv := hv) (later := later.le)
         (moves := moves) (sends := sends)
       rw [this.1] at tick
       exact (Action.tick.inj tick).symm
@@ -1189,8 +1201,6 @@ theorem exists_proposes_execution_direct {anchorState : BeaconState preset fork}
     -- The start of slot one fits in 64 bits, and so does the attestation deadline.
     (fits : store.genesisTimeMs.toNat + config.SLOT_DURATION_MS.toNat < 2 ^ 64) {due : UInt64}
     (dueOk : getAttestationDueMs config fork = .ok due)
-    -- Genesis is after time zero, when the validator comes online.
-    (genesisLater : 0 < store.genesisTimeMs.toNat)
     -- The delay after a restart is at most the start of slot one.
     {Δ ΔW : ℕ} (room : ΔW ≤ store.genesisTimeMs.toNat + config.SLOT_DURATION_MS.toNat)
     -- The proposer has no duty to vote.
@@ -1214,12 +1224,12 @@ theorem exists_proposes_execution_direct {anchorState : BeaconState preset fork}
       -- The proposer does its duty to propose in slot one.
       Proposes 1 2 x ∧
       -- The proposal is a delay after the restart.
-      RestartsBefore x 0 ΔW 4 signed.message.proposerIndex ∧
-      -- At its fifth step the proposer's store names it, and the step is its proposal of slot one.
-      (∃ l, (x.cfg 4).nodes signed.message.proposerIndex = some l ∧
+      RestartsBefore x 0 ΔW 5 signed.message.proposerIndex ∧
+      -- At its sixth step the proposer's store names it, and the step is its proposal of slot one.
+      (∃ l, (x.cfg 5).nodes signed.message.proposerIndex = some l ∧
         IsProposer config .acceptAll l.st.state 1 signed.message.proposerIndex ∧
         ProposalAt x signed.message.proposerIndex 1
-          (store.genesisTimeMs.toNat + config.SLOT_DURATION_MS.toNat) 4 l signed) ∧
+          (store.genesisTimeMs.toNat + config.SLOT_DURATION_MS.toNat) 5 l signed) ∧
       -- The stores stay reachable.
       ∀ k l, (x.cfg k).nodes signed.message.proposerIndex = some l →
         Store.Reachable config anchorState anchorBlock l.st.state := by
@@ -1228,6 +1238,7 @@ theorem exists_proposes_execution_direct {anchorState : BeaconState preset fork}
       -, -, silent⟩ :=
     proposal_stores (sources := sources) anchored stateZero blockZero before slotOne onAnchor
       parent rooted fresh transition noAttestations noSlashings slots epochs dueOk rfl fits
+  obtain ⟨-, -, -, anchorUpToDate⟩ := anchor_stores (sources := sources) anchored stateZero slots
   set v := signed.message.proposerIndex with vDef
   set start := store.genesisTimeMs.toNat + config.SLOT_DURATION_MS.toNat with startDef
   have round : start.toUInt64.toNat = start := by
@@ -1246,21 +1257,28 @@ theorem exists_proposes_execution_direct {anchorState : BeaconState preset fork}
     intro s mem _
     rw [silent] at mem
     exact absurd mem (Set.notMem_empty s)
-  have later : 0 < start := by omega
+  -- A slot lasts a positive time, so slot one starts after time zero.
+  have later : 0 < start := by
+    have := UInt64.lt_iff_toNat_lt.mp slots
+    simp at this
+    omega
   let x := upRun (honestForkChoice config .acceptAll sources anchorState anchorBlock assignment
     store.genesisTimeMs) (fun _ => store) (Finset.univ.erase v) v 0 start ticked (.block signed)
-    notMem later moves sends
+    notMem later.le moves sends
   have f := fun n => upCfg_fields (P := honestForkChoice config .acceptAll sources anchorState
     anchorBlock assignment store.genesisTimeMs) (start := fun _ => store)
     (A := Finset.univ.erase v) (v := v) (t₀ := 0) (d := start) (s₁ := ticked)
     (m := .block signed) n
+  obtain ⟨-, first, firstClock⟩ := upRun_first (P := honestForkChoice config .acceptAll
+    sources anchorState anchorBlock assignment store.genesisTimeMs) (start := fun _ => store)
+    (hv := notMem) (later := later.le) (moves := moves) (sends := sends)
   obtain ⟨atTick, atSend, atClock⟩ := upRun_send (P := honestForkChoice config .acceptAll
     sources anchorState anchorBlock assignment store.genesisTimeMs) (start := fun _ => store)
-    (hv := notMem) (later := later) (moves := moves) (sends := sends)
-  have known : (x.cfg 4).nodes v = some ⟨⟨ticked, ∅⟩, ⟨ticked, ∅⟩⟩ := by
-    change (upCfg _ _ _ v 0 start ticked _ 4).nodes v = _
-    simp [(f 4).2.2.2.2.2.2]
-  have proposal : ProposalAt x v 1 start 4 ⟨⟨ticked, ∅⟩, ⟨ticked, ∅⟩⟩ signed :=
+    (hv := notMem) (later := later.le) (moves := moves) (sends := sends)
+  have known : (x.cfg 5).nodes v = some ⟨⟨ticked, ∅⟩, ⟨ticked, ∅⟩⟩ := by
+    change (upCfg _ _ _ v 0 start ticked _ 5).nodes v = _
+    simp [(f 5).2.2.2.2.2.2]
+  have proposal : ProposalAt x v 1 start 5 ⟨⟨ticked, ∅⟩, ⟨ticked, ∅⟩⟩ signed :=
     { tick := atTick
       known := known
       sends := ⟨_, atSend, rfl⟩
@@ -1291,20 +1309,29 @@ theorem exists_proposes_execution_direct {anchorState : BeaconState preset fork}
     obtain ⟨-, rfl⟩ := upRun_sent_new he
     rw [show (x.cfg i).adv = Finset.univ.erase v from (f i).1] at hs
     exact absurd (honest _ hs) hne
-  · -- The only slot start where `v` is up, up to the start of slot one, is that start.
+  · -- The slot starts where `v` is up, up to the start of slot one, are zero and that start.
+    --
+    -- A slot start at zero is genesis, where the tick from the anchor store is up to date.
     intro w slot slotStart startOk' o t₀' _ _ le ⟨i, hc, hn, _⟩
     by_cases same : v = w
     · subst same
       change (upCfg _ _ _ v 0 start ticked _ i).clock v = _ at hc
       rw [(f i).2.2.2.2.2.1] at hc
-      have nonzero := computeTimeAtSlotMs_ne_zero genesisLater startOk'
-      have atStart : slotStart.toNat = start := by
+      have reading : slotStart.toNat = 0 ∨ start ≤ slotStart.toNat := by
         split_ifs at hc <;> simp only [Option.some.injEq] at hc <;> omega
-      refine ⟨3, ⟨⟨ticked, ∅⟩, ⟨ticked, ∅⟩⟩, rfl, known, ?_, ?_⟩
-      · rw [atStart]
-        exact atClock
-      · rw [atStart]
-        exact upToDate
+      rcases reading with zero | late
+      · have atGenesis : slotStart.toNat = store.genesisTimeMs.toNat := by
+          have := genesis_le_computeTimeAtSlotMs startOk'
+          omega
+        refine ⟨2, ⟨⟨store, ∅⟩, ⟨store, ∅⟩⟩, rfl, first, by rw [firstClock, zero], ?_⟩
+        rw [atGenesis]
+        exact anchorUpToDate
+      · have atStart : slotStart.toNat = start := by omega
+        refine ⟨4, ⟨⟨ticked, ∅⟩, ⟨ticked, ∅⟩⟩, rfl, known, ?_, ?_⟩
+        · rw [atStart]
+          exact atClock
+        · rw [atStart]
+          exact upToDate
     · exact absurd ((f i).2.2.2.1 w same).1 hn
   · -- The proposer has no duty to vote, and no other validator is ever up.
     intro u slot committeeIndex time assigned _ o t₀' online _ _ _
